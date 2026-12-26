@@ -1,0 +1,31 @@
+# dsh-plugin-wallpaper-engine-ohos (OHOS mobile-lite fork, based on v1.5.4) bundle patch.
+#
+# Upstream v1.5.4 registers nine host rows: the main wallpaper row, three
+# component rows (about-notice / mascot-avatar / media-bridge), four optional
+# decoration rows (fx / parallax / fonts / glass) and pet-link.
+#
+# This fork is validated on a HarmonyOS phone (DSHM / ArkWeb). On that target:
+#   - liquid glass conflicts with the mobile composer and costs backdrop-filter
+#     GPU time that a phone does not have to spare;
+#   - fx / parallax / fonts / pet-link are desktop decoration;
+#   - about-notice is a Steam/community QR panel, irrelevant with workshop off;
+#   - the system-media half of media-bridge spawns a helper binary, which
+#     OpenHarmony cannot execute. The row still has to load because since
+#     upstream P-D it also owns the core wallpaper routes (inventory / upload /
+#     slides / props / media / scene-frame), so it stays enabled. The main host
+#     masks mediaIntegration on OHOS so the spawn path is never started.
+#
+# So this fork inserts two rows: the main row and the media-bridge row. The
+# other subpackages stay installed as dependencies (the main host half
+# statically imports the component entries), but their rows are not mounted.
+# Upstream's own per-row disable mechanism is what makes this safe: the client
+# degrades to an "unavailable" feature state instead of crashing.
+#
+# Re-enable a desktop feature by appending its original row here, e.g.
+#   - id: wallpaper-engine-glass
+#     name: 'dsh-plugin-wallpaper-engine-ohos-glass'
+- insert:
+    - id: wallpaper-engine
+      name: 'dsh-plugin-wallpaper-engine-ohos'
+    - id: wallpaper-engine-media-bridge
+      name: './bundled/media-bridge/lib/index.js'
