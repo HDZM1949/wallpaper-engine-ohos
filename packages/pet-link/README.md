@@ -4,7 +4,7 @@
 
 ## 快速开始
 
-1. 安装本仓主包 `dsh-plugin-wallpaper-engine`（含 7 个子包）——见仓库根 [CONTRIBUTING.md](../../CONTRIBUTING.md) 的完整源码安装。
+1. 安装本仓主包 `dsh-plugin-wallpaper-engine-ohos`（含 7 个子包）——见仓库根 [CONTRIBUTING.md](../../CONTRIBUTING.md) 的完整源码安装。
 2. 打开壁纸引擎设置页，第一张卡片就是「桌宠联动」：
    - **未装运行时** → 点「下载并安装 dsh-pet-dshwe」（见下文安装事务）；
    - 装完**重开 DSH** 生效；

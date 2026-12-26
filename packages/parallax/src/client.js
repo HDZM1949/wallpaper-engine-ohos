@@ -8,8 +8,8 @@
  * 注：packages/parallax/src/ext-parallax.js 的样式归主包 src/styles.js 管，所以本包只注入"行为层 + 描述符"两份。
  *
  * ⚠️ 本文件同样**不许**出现 require/import（test/verify-subpackage-purity.mjs 的产物面判据
- *    只放行客户端产物里的 require('dsh-plugin-wallpaper-engine')）⇒ 那行绑定由构建
- *    循环 outline 在正文与内联件之前发出：`const host = require('dsh-plugin-wallpaper-engine');`。
+ *    只放行客户端产物里的 require('dsh-plugin-wallpaper-engine-ohos')）⇒ 那行绑定由构建
+ *    循环 outline 在正文与内联件之前发出：`const host = require('dsh-plugin-wallpaper-engine-ohos');`。
  *    下面的 prelude 是消费侧契约。
  *
  * 键集的依据 = 两个基座/渲染器文件的**自由标识符**（键集真源 = 主包 `src/core/host-bridge.js` 的 `HOST_BRIDGE_BINDINGS`）：

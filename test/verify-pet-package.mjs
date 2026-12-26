@@ -4,7 +4,7 @@ import { apply } from '../packages/pet-link/lib/index.js';
 import { createSubpackageHost } from '../lib/subpackage-boot.js';
 const root = new URL('../', import.meta.url);
 const pkg = JSON.parse(readFileSync(new URL('packages/pet-link/package.json', root), 'utf8'));
-assert.equal(pkg.name, 'dsh-plugin-wallpaper-engine-pet-link');
+assert.equal(pkg.name, 'dsh-plugin-wallpaper-engine-ohos-pet-link');
 assert.ok(!Object.keys({ ...pkg.dependencies, ...pkg.peerDependencies }).includes('dsh-pet'));
 assert.equal(pkg.exports['./install'], undefined, '不再发布改写官方文件的安装入口');
 assert.equal(existsSync(new URL('packages/pet/package.json', root)), false, '不携带内置副本');

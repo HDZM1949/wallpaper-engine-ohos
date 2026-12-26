@@ -54,7 +54,7 @@ import { registerMascotRoutes } from './routes/mascot.js';
 import { registerAvatarRoutes } from './routes/avatar.js';
 
 /** patch 行 slug（`cordis.patch.yml` 里该行 `name` 的完整值，两处逐字相等）。 */
-export const name = 'dsh-plugin-wallpaper-engine-mascot-avatar';
+export const name = 'dsh-plugin-wallpaper-engine-ohos-mascot-avatar';
 
 /**
  * 硬依赖 web 服务 + 主包宿主服务：与主行 `lib/index.js` 的 `inject` 同一套语义。

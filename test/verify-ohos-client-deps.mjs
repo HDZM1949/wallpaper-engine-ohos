@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * OHOS 移动分支回归：带浏览器半边的子包在工厂求值期 `require("<主包>")`。
- * DSHM 0.2.3 的冷启动在现场出现 `require("dsh-plugin-wallpaper-engine") missed
+ * DSHM 0.2.3 的冷启动在现场出现 `require("dsh-plugin-wallpaper-engine-ohos") missed
  * the module table`：boot 图把 media-bridge 排在主包之前。仅写 `dsh.client.inject`
  * 在上游新宿主可由 arrival 补顺序；旧宿主还需要把这条静态 require 写进
  * `dsh.client.external`，让图真正按主包先于消费者排序。

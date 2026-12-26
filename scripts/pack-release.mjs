@@ -99,9 +99,9 @@ export function packRelease(options = {}, run = runTool) {
   // (and whose rows are kept) ship in the release set. The other bundles are
   // desktop decoration and would otherwise add ~20 MB (pet-link assets).
   const KEPT_SUBPACKAGES = new Set([
-    'dsh-plugin-wallpaper-engine-about-notice',
-    'dsh-plugin-wallpaper-engine-mascot-avatar',
-    'dsh-plugin-wallpaper-engine-media-bridge',
+    'dsh-plugin-wallpaper-engine-ohos-about-notice',
+    'dsh-plugin-wallpaper-engine-ohos-mascot-avatar',
+    'dsh-plugin-wallpaper-engine-ohos-media-bridge',
   ]);
   const subs = collectSubpackages(root).filter((p) => KEPT_SUBPACKAGES.has(p.name));
   if (!subs.length || subs.some((p) => !p.name)) throw new Error('Missing subpackages.');

@@ -23,7 +23,7 @@ export declare function apply(ctx: Context): void;
 /**
  * Frozen, sorted key table of the **cross-package host bridge**
  * (`src/host-bridge.js` `HOST_BRIDGE_BINDINGS`): the bindings a sub-package browser
- * half receives as `require("dsh-plugin-wallpaper-engine")`. Every sub-package
+ * half receives as `require("dsh-plugin-wallpaper-engine-ohos")`. Every sub-package
  * bundle destructures these names from the host module and throws at evaluation
  * time when one is missing (`packages/<pkg>/src/client.js` `*_HOST_REQUIRED`, whose
  * key array the build derives from that destructuring), so the list is a contract,

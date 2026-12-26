@@ -21,7 +21,7 @@
  * lazy factory 然后抛错（ADR-0014 S3.4）。
  */
 
-export const name = 'dsh-plugin-wallpaper-engine-fx';
+export const name = 'dsh-plugin-wallpaper-engine-ohos-fx';
 
 /** 宿主侧只依赖主包供给的跨包服务面（ADR-0014 S5.1）：'wallpaperEngineHost' 是子包半边**唯一**的注入项。 */
 export const inject = ['wallpaperEngineHost'];

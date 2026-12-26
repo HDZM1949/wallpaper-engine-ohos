@@ -21,7 +21,7 @@
  * 落盘前不要声明 dsh.client / exports["./client"]：声明了却没有产物，客户端会按 id 去取那个
  * lazy factory 然后抛错（ADR-0014 S3.4）。
  */
-export const name = 'dsh-plugin-wallpaper-engine-parallax';
+export const name = 'dsh-plugin-wallpaper-engine-ohos-parallax';
 
 /** 宿主侧只依赖主包供给的跨包服务面（ADR-0014 S5.1）：'wallpaperEngineHost' 是子包半边**唯一**的注入项。 */
 export const inject = ['wallpaperEngineHost'];

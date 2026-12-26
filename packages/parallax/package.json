@@ -1,6 +1,6 @@
 {
-  "name": "dsh-plugin-wallpaper-engine-parallax",
-  "version": "1.5.4",
+  "name": "dsh-plugin-wallpaper-engine-ohos-parallax",
+  "version": "1.5.4-ohos.3",
   "description": "3D parallax for the DSH wallpaper engine: cursor-driven depth offsets for the wallpaper layers, the mascot, plugin-registered element groups and the UI block.",
   "icon": "./icon.png",
   "type": "module",
@@ -17,12 +17,23 @@
       "patch": "./cordis.patch.yml"
     },
     "client": {
-      "inject": ["@deepseek-ai/dsh-client-runtime", "dsh-plugin-wallpaper-engine"],
-      "external": ["dsh-plugin-wallpaper-engine"],
+      "inject": [
+        "@deepseek-ai/dsh-client-runtime",
+        "dsh-plugin-wallpaper-engine-ohos"
+      ],
+      "external": [
+        "dsh-plugin-wallpaper-engine-ohos"
+      ],
       "platform": "web",
       "immediately": true
     }
   },
-  "files": ["lib/", "cordis.patch.yml", "locale/", "icon.png", "package.json"],
+  "files": [
+    "lib/",
+    "cordis.patch.yml",
+    "locale/",
+    "icon.png",
+    "package.json"
+  ],
   "license": "MIT"
 }

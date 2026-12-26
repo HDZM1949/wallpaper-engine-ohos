@@ -6,17 +6,17 @@
  *   · 包内 INLINE_MODULES（packages/fx/src/fx-layer.js、packages/fx/src/ext-fx.js）被内联到正文**之前**，与正文同一个
  *     factory 作用域 ⇒ 那两份里的裸名（selection / weT / React …）由本文件的 prelude 与构建期
  *     那一行 host 绑定共同提供，兄弟文件之间**不 import**；
- *   · 产物 = packages/fx/lib/client.fx.js，id = 子包真实包名 dsh-plugin-wallpaper-engine-fx
+ *   · 产物 = packages/fx/lib/client.fx.js，id = 子包真实包名 dsh-plugin-wallpaper-engine-ohos-fx
  *     （与宿主 graph row 的 id 逐字相等，客户端 require 才命中）。
  *
  * ⚠️ 本文件**不许**出现 require/import（所以这里没有那行 host 绑定）——
  *    test/verify-subpackage-purity.mjs 的放行清单已**收紧为零**（ADR-0014 S5.1）：包内任何文件
- *    都不许出现主包说明符（旧的 'dsh-plugin-wallpaper-engine/subpackage-boot.js' 叶子通道作废）。
+ *    都不许出现主包说明符（旧的 'dsh-plugin-wallpaper-engine-ohos/subpackage-boot.js' 叶子通道作废）。
  *    唯一例外是**客户端产物** packages/<pkg>/lib/client.<short>.js 里由构建期发出的
- *    require('dsh-plugin-wallpaper-engine')（判据 isClientArtifact）。源码面写 require 会判红。
+ *    require('dsh-plugin-wallpaper-engine-ohos')（判据 isClientArtifact）。源码面写 require 会判红。
  *    ⇒ 那行绑定由构建循环的 outline 在正文/内联件之前发出（一行，属 task-1）：
  *
- *        const host = require('dsh-plugin-wallpaper-engine');
+ *        const host = require('dsh-plugin-wallpaper-engine-ohos');
  *
  *    下面的 prelude 就是**消费侧**的契约：键名 = 主 bundle 申报表键名（lead 在
  *    scripts/build-client.mjs 的 outline 里冻结 module.exports 之后逐字对齐；若改名，

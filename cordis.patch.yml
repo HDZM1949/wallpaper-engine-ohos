@@ -1,4 +1,4 @@
-# dsh-plugin-wallpaper-engine (OHOS mobile-lite fork, based on v1.5.4) bundle patch.
+# dsh-plugin-wallpaper-engine-ohos (OHOS mobile-lite fork, based on v1.5.4) bundle patch.
 #
 # Upstream v1.5.4 registers nine host rows: the main wallpaper row, three
 # component rows (about-notice / mascot-avatar / media-bridge), four optional
@@ -23,9 +23,9 @@
 #
 # Re-enable a desktop feature by appending its original row here, e.g.
 #   - id: wallpaper-engine-glass
-#     name: 'dsh-plugin-wallpaper-engine-glass'
+#     name: 'dsh-plugin-wallpaper-engine-ohos-glass'
 - insert:
     - id: wallpaper-engine
-      name: 'dsh-plugin-wallpaper-engine'
+      name: 'dsh-plugin-wallpaper-engine-ohos'
     - id: wallpaper-engine-media-bridge
-      name: 'dsh-plugin-wallpaper-engine-media-bridge'
+      name: 'dsh-plugin-wallpaper-engine-ohos-media-bridge'

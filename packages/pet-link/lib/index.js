@@ -62,7 +62,7 @@ function resolveProfileDirLocal(env = {}) {
 }
 
 
-export const name = 'dsh-plugin-wallpaper-engine-pet-link';
+export const name = 'dsh-plugin-wallpaper-engine-ohos-pet-link';
 export const inject = ['webServer', 'wallpaperEngineHost'];
 export const routeConfigs = Object.freeze([Object.freeze({})]);
 
