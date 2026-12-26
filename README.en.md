@@ -1,166 +1,108 @@
 <div align="center">
-
-<p>
-  <a href="README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/key-lang-zh-dark.png"><img src="assets/readme/key-lang-zh-light.png" alt="中文" height="48"></picture></a>
-  <a href="README.en.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/key-lang-en-dark.png"><img src="assets/readme/key-lang-en-light.png" alt="English" height="60"></picture></a>
-  <a href="README.beginner.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/key-lang-start-dark.png"><img src="assets/readme/key-lang-start-light.png" alt="Beginner guide" height="48"></picture></a>
-</p>
-
-<h1>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/hero-dark.png">
-    <img src="assets/readme/hero-light.png" alt="DSH Wallpaper Engine" width="1440">
-  </picture>
-</h1>
-
-[![npm Version](https://img.shields.io/npm/v/dsh-plugin-wallpaper-engine-ohos?style=flat-square&logo=npm&label=npm&color=8fd6a0&labelColor=5a544a)](https://www.npmjs.com/package/dsh-plugin-wallpaper-engine-ohos) [![Upstream Stars](https://img.shields.io/github/stars/elysia395/dsh-wallpaper-engine?style=flat-square&label=Upstream%20Stars&color=ffd84a)](https://github.com/elysia395/dsh-wallpaper-engine/stargazers) [![Upstream Release](https://img.shields.io/github/v/release/elysia395/dsh-wallpaper-engine?style=flat-square&label=Upstream%20Release&color=8fd6a0)](https://github.com/elysia395/dsh-wallpaper-engine/releases) [![npm Downloads](https://img.shields.io/npm/dm/dsh-plugin-wallpaper-engine-ohos?style=flat-square&label=npm%20Downloads&color=8fd6a0)](https://www.npmjs.com/package/dsh-plugin-wallpaper-engine-ohos)
-<p>
-  <a href="https://trendshift.io/repositories/170341" target="_blank"><img src="https://raw.githubusercontent.com/elysia395/dsh-wallpaper-engine/badges/trendshift-daily.svg" alt="Trendshift · JavaScript daily best rank" width="250" height="55"></a>
-  <a href="https://trendshift.io/repositories/170341" target="_blank"><img src="https://raw.githubusercontent.com/elysia395/dsh-wallpaper-engine/badges/trendshift-weekly.svg" alt="Trendshift · JavaScript weekly best rank" width="250" height="55"></a>
-</p>
-
-<p>
-  <a href="#quick-start"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/key-get-dark.png"><img src="assets/readme/key-get-light.png" alt="Install GET" height="48"></picture></a>
-  <a href="README.beginner.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/key-setup-dark.png"><img src="assets/readme/key-setup-light.png" alt="Setup guide SETUP" height="48"></picture></a>
-  <a href="docs/README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/key-docs-dark.png"><img src="assets/readme/key-docs-light.png" alt="Docs DOCS" height="48"></picture></a>
-  <a href="https://github.com/elysia395/dsh-wallpaper-engine/releases"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/key-release-dark.png"><img src="assets/readme/key-release-light.png" alt="Release RELEASE" height="48"></picture></a>
-</p>
-
+  <img src="icon.png" alt="DSH Wallpaper Engine for HarmonyOS" width="136">
+  <h1>DSH Wallpaper Engine · HarmonyOS Mobile Edition</h1>
+  <p><strong>Bring local Wallpaper Engine wallpapers into DSHM on your phone.</strong></p>
+  <p>
+    <a href="https://github.com/HDZM1949/wallpaper-engine-ohos/releases/tag/v1.5.4-ohos.3"><img src="https://img.shields.io/badge/release-v1.5.4--ohos.3-0ea5e9?style=flat-square" alt="Current release v1.5.4-ohos.3"></a>
+    <a href="OHOS.md"><img src="https://img.shields.io/badge/platform-HarmonyOS%207%20%C2%B7%20DSHM-2563eb?style=flat-square" alt="Target: DSHM on HarmonyOS 7 phones"></a>
+    <a href="https://github.com/elysia395/dsh-wallpaper-engine/releases/tag/v1.5.4"><img src="https://img.shields.io/badge/upstream-v1.5.4-7c3aed?style=flat-square" alt="Based on upstream v1.5.4"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-16a34a?style=flat-square" alt="MIT License"></a>
+  </p>
+  <p><a href="README.md">简体中文</a> · <a href="OHOS.md">OpenHarmony notes</a> · <a href="https://github.com/elysia395/dsh-wallpaper-engine">Upstream project</a></p>
 </div>
 
-<h2 id="intro">Intro</h2>
+> **About the original project**
+>
+> This is an **unofficial HarmonyOS / DSHM adaptation** of [elysia395/dsh-wallpaper-engine](https://github.com/elysia395/dsh-wallpaper-engine), not an official upstream release.
+>
+> The original project was created and is maintained by [elysia395 (GitHub display name Chensy, credited as “生鱼” in upstream sponsorship)](https://github.com/elysia395) under the MIT License. This fork starts from upstream `v1.5.4` (commit `08f47c6`) and keeps the original `LICENSE` and attribution. If you enjoy the project, please star the [upstream repository](https://github.com/elysia395/dsh-wallpaper-engine); sponsorship and community links are handled there, not by this fork.
 
-Bring local **Wallpaper Engine** Scene, Web and Video wallpapers into DSH, with liquid glass, typography, mascots and shareable appearance presets. The plugin registers no agent tools or prompt text, so it adds no model token overhead.
+> **Status**
+>
+> `1.5.4-ohos.3` is the first release confirmed on a real phone. On a HarmonyOS 7 phone with DSHM `0.2.3-alpha.3+dshm.28`, it installs without the missing-module / sync errors, wallpapers run normally, and the Workshop entry is hidden. Long-running Scene FPS, heat, and lock-screen / background recovery have not yet been benchmarked.
 
-<a id="preview" href="https://github.com/elysia395/dsh-wallpaper-engine/releases/download/media-v1/main-interface.gif">
-  <img src="https://github.com/elysia395/dsh-wallpaper-engine/releases/download/media-v1/main-interface.gif" alt="Wallpaper, liquid glass and mascots in the DSH interface" width="960">
-</a>
+## What this fork changes
 
-<p align="center"><sub>Real interface demo; historical captures may differ slightly from the installed build.</sub></p>
+- **Phone-local wallpaper library** — copy existing Wallpaper Engine projects from a PC and select them on the phone, without installing Steam or running Wallpaper Engine there. DSHM-visible download directories and `DSHM/wallpapers` are scanned automatically; `DSH_WE_LOCAL_LIBRARY_ROOTS` adds custom roots.
+- **Touch-first UI** — coarse-pointer devices hide the Workshop entry that depends on desktop binaries. Sliders get larger touch targets, and vertical drags scroll the panel instead of accidentally changing values.
+- **A lighter mobile runtime** — only the main wallpaper row and `media-bridge` are mounted. Desktop decoration rows such as liquid glass, fonts, effects, 3D parallax, the desktop pet link, and the about/notice panel are not loaded. Desktop media helpers and system audio capture are not started.
+- **OpenHarmony compatibility** — falls back when `realpathSync.native` is unavailable, probes existence in a way that works on DSHM's filesystem, and declares browser-half subpackage dependencies explicitly to avoid DSHM's `missed the module table` cold-start failure.
+- **An isolated `ohos` package namespace** — the main package and eight subpackages use `-ohos` names so they never share an identity with the upstream npm packages. **Do not enable both versions together**: they still target the same UI row IDs.
+- **A separate install tag** — built artifacts are delivered from a dedicated DSHM distribution tag instead of being committed to `main`. See [Install](#install).
 
-<h2 id="contents">Contents</h2>
+This is intentionally not a feature-complete desktop port. Liquid glass appearance, system fonts, click / trail effects, 3D parallax, desktop pet integration, Steam Workshop downloads, DepotDownloader, ffmpeg transcoding, and similar desktop-only features are not part of the mobile runtime.
 
-<table>
-  <tr>
-    <td width="40%" valign="middle">
-      <ul>
-        <li><a href="#preview">Preview</a> · <a href="#features">Features</a> · <a href="#supported-wallpapers">Supported wallpapers</a></li>
-        <li><a href="#quick-start">Quick start</a> · <a href="#usage">Usage</a> · <a href="#compatibility">Compatibility</a></li>
-        <li><a href="#development">Development</a> · <a href="#special-thanks">Special Thanks</a></li>
-        <li><a href="#support">Support</a> · <a href="#community">Community</a></li>
-      </ul>
-    </td>
-    <td width="30%" align="center" valign="middle">
-      <a href="assets/readme/mascot-eating-rice-1280x1784.jpg">
-        <img src="assets/readme/mascot-eating-rice-1280x1784.jpg" alt="Mascot illustration" width="320">
-      </a>
-    </td>
-    <td id="support" width="30%" align="center" valign="middle">
-      <a href="assets/about/sponsor-fish.png"><img src="assets/about/sponsor-fish.png" alt="Sponsor QR code" width="260" height="260"></a>
-      <br><strong>Sponsor QR code</strong>
-      <br><sub>The project is open source; donations are entirely optional and never affect installation, usage or issue support.</sub>
-    </td>
-  </tr>
-</table>
+## Supported wallpapers
 
-<h2 id="features">Features</h2>
+This fork reads standard local Wallpaper Engine projects identified by `project.json` and keeps the upstream main path for **Scene / Web / Video / Picture (including slideshow projects)** content:
 
-- **Wallpapers**: live Scene / Web rendering, video playback, local image / video uploads and WE project directories.
-- **Appearance**: liquid glass for settings, conversation and sidebar; colors, transparency, blur, borders and fonts.
-- **Glass subpackage**: liquid glass is a standalone subpackage row, `wallpaper-engine-glass`, which can be disabled on its own in the plugin manager; with it disabled the host — except for the wallpaper shown in the content area — returns to its native look, while wallpapers, fonts and mascots keep working.
-- **Extensions**: mascots, conversation avatars, click / pointer-trail effects, 3D parallax and optional desktop-pet integration with [dsh-pet-dshwe](https://github.com/Fish-under-sea/dsh-pet-dshwe) (a full fork of dsh-pet), installable in one click from the settings card and falling back to the native mascot when it is missing, disabled or too old.
-- **Library**: browse and download Steam Workshop wallpapers (QR sign-in once, then downloads skip the prompt), filters, hide / restore, delete your own downloads, rotation lists and whole-configuration preset import / export.
+- **Scene** — rendered in real time by the bundled WebWallGL engine; Wallpaper Engine does not need to be running in the background.
+- **Web** — the project's web content is mounted in a sandbox; results depend on how well the page works in a mobile WebView.
+- **Video / Picture** — local assets are played or cross-faded directly.
 
-<h2 id="supported-wallpapers">Supported wallpapers</h2>
+Wallpapers are read and processed only on your device. On the phone, Workshop browsing / downloading, automatic transcoding, and system-audio reactivity are **not available**. Actual Scene performance depends on the project, ArkWeb, WebGL, and the phone's hardware.
 
-| Type | How it works in DSH | Support |
-|---|---|---|
-| **Scene** | Built-in WebWallGL live rendering, with fallback chain | Supported; no WE process required |
-| **Web** | Web page mounting, WE API shim and sandboxing | Supported; depends on the page and browser |
-| **Video** | Browser playback with transcoding, fps cap and pause control | Supported |
-| **Picture** | Reads the image folder of a WE `preset` project and crossfades locally at the interval set in WE | Supported; images are never uploaded |
-| **Custom image / video** | Upload local JPG / PNG / MP4 | Supported; files stay local |
+## Install
 
-Application wallpapers require launching third-party executables and are **not supported**; they never enter the library or rotation candidates.
+Verified combination: **HarmonyOS 7 phone + DSHM `0.2.3-alpha.3+dshm.28` + fork `1.5.4-ohos.3`**. Other DSHM / OS combinations are not yet confirmed.
 
-<h2 id="quick-start">Quick start</h2>
+1. Disable or uninstall any existing `dsh-plugin-wallpaper-engine` package (including earlier attempts installed from other URLs) in **Settings → Plugins**, then restart DSHM.
+2. In DSHM's plugin installer, paste this GitHub shorthand:
 
-Requires **Node.js >= 22.12.0**, a **DSH 0.2/0.3 kernel** (including `0.2.0-rc.1+` and `0.3.0-rc.1+`) and **pnpm**. Close DSH completely before installing.
+   ```text
+   github:HDZM1949/wallpaper-engine-ohos#dshm-v1.5.4-ohos.3
+   ```
 
-**npm (recommended)**
+3. Fully dismiss DSHM from recent apps and reopen it. The plugin should show the main package `dsh-plugin-wallpaper-engine-ohos`, version `1.5.4-ohos.3`, with both components running.
+
+> [!WARNING]
+> Do not paste a GitHub Release `.tgz` URL into this version of DSHM, and do not replace the distribution tag with `main`. DSHM treats the Release URL as a repository source download, while source `main` intentionally does not commit browser build artifacts. Either route can install a package whose client modules then fail to load. See [OHOS.md](OHOS.md) for the cause and the distribution build.
+
+This fork is not published to npm yet; do not use an `npm add dsh-plugin-wallpaper-engine-ohos` command. Desktop decoration rows simply remain unavailable after installation; that is intentional trimming, not an install failure.
+
+### Copy wallpapers to the phone
+
+1. On the PC, locate a Wallpaper Engine project under `steamapps/common/wallpaper_engine/projects/{defaultprojects,myprojects}/<project>`, or a subscribed Workshop project under `steamapps/workshop/content/431960/<id>`.
+2. Copy the **whole project folder** to the phone's internal storage:
+
+   ```text
+   Internal storage/Download/com.dshm.dshclient/wallpapers/<project>/
+   ```
+
+   The folder must contain `project.json` and its assets. You can also use `/storage/Users/currentUser/DSHM/wallpapers/<project>/`.
+3. Open the wallpaper library in the plugin settings and select the project. If it does not appear, fully close and reopen DSHM.
+
+Set `DSH_WE_LOCAL_LIBRARY_ROOTS` (comma- or semicolon-separated) to add custom scan roots. Full Chinese notes are in [OHOS.md](OHOS.md).
+
+## Known boundaries
+
+- The initial target and the real-device check are limited to **HarmonyOS 7 phone portrait mode**. Tablets, 2-in-1 devices, and HarmonyOS PC are untested.
+- The phone check confirms installation, launch, and basic wallpaper operation. **Scene image quality / frame rate / heat, long-running playback, and lock-screen or background recovery still need dedicated testing** and are not claimed as completed.
+- Desktop decoration rows are deliberately not mounted. Installing their subpackages does not make liquid glass, fonts, effects, parallax, or the desktop pet link available on mobile.
+- The original and `-ohos` versions must not be enabled together. Remove any earlier attempt and restart first.
+- This fork tracks upstream `v1.5.4`; later upstream changes have not been merged yet.
+
+## Build and verify
+
+Node.js ≥ 22.12.0 is required. Browser artifacts are not tracked; rebuild after editing `src/**` or subpackage sources, and never hand-edit `lib/client.js` or subpackage artifacts:
 
 ```sh
-dsh plugin --profile web add dsh-plugin-wallpaper-engine-ohos
+npm ci --ignore-scripts
+npm run build
+npm run verify:static
+npm run verify:ohos
+npm run smoke
 ```
 
-Use `desktop` instead of `web` for the desktop host.
+`npm run verify:ohos` is this fork's mobile hard gate: it reuses the upstream guards that apply to the trimmed runtime and adds a client-dependency regression. The upstream desktop `npm run verify` is kept as-is; several of its guards require all desktop decoration rows and therefore do not describe this intentionally trimmed branch. A failure there is not a mobile-gate failure.
 
-The repository ships a **multi-package release set**: installing the main package resolves the same-version subpackages (current package/tarball counts and `publishOrder` live in [release procedure](CONTRIBUTING.md#发布流程维护者); per-version changes in [CHANGELOG](docs/CHANGELOG.md)).
+See [OHOS.md](OHOS.md) for packaging and distribution details, and [AGENTS.md](AGENTS.md) / [CONTRIBUTING.md](CONTRIBUTING.md) for repository rules. Upstream's desktop architecture and feature docs remain useful references for the main wallpaper-rendering path.
 
-**From source**
+## Credits and license
 
-```sh
-node scripts/install-source.mjs --profile desktop --dsh-home "<DSH data directory>" --app-closed
-```
+- Original project: [elysia395/dsh-wallpaper-engine](https://github.com/elysia395/dsh-wallpaper-engine)
+- Original author: [elysia395 (Chensy; credited as “生鱼” in upstream sponsorship)](https://github.com/elysia395)
+- License: [MIT](LICENSE), with the original copyright notice preserved
+- Maintainer of this fork: [HDZM1949](https://github.com/HDZM1949)
 
-Keep the source directory in place after installation. See [upgrading](docs/UPGRADING.md) and [contributing](CONTRIBUTING.md); see the [beginner guide](README.beginner.md#english) if you are new to the command line.
-
-<h2 id="usage">Usage</h2>
-
-1. Open **Settings → Wallpaper Engine → Library**, or pull the mascot cord above the chat.
-2. Pick a thumbnail in the in-panel library and adjust playback / appearance; changes apply immediately and persist on the host.
-3. Pause / play controls only the current playback; clearing the current wallpaper never deletes the source file.
-
-<a href="https://github.com/elysia395/dsh-wallpaper-engine/releases/download/media-v1/settings-ui.gif">
-  <img src="https://github.com/elysia395/dsh-wallpaper-engine/releases/download/media-v1/settings-ui.gif" alt="Settings UI">
-</a>
-
-<a href="https://github.com/elysia395/dsh-wallpaper-engine/releases/download/media-v1/wallpaper-library.gif">
-  <img src="https://github.com/elysia395/dsh-wallpaper-engine/releases/download/media-v1/wallpaper-library.gif" alt="Wallpaper library">
-</a>
-
-<h2 id="compatibility">Compatibility</h2>
-
-- Windows, macOS and Linux share the same source. macOS has no Wallpaper Engine client: upload images / videos or point custom-wallpaper storage at WE project directories.
-- Scene rendering depends on browser WebGL and drivers; complex workshop projects may differ. Failures degrade gracefully.
-- Occlusion pause, focus-loss pause and audio loopback are platform-adapted.
-- When running with other skins / plugins, read [Coexistence](docs/en/HOW-IT-WORKS.md#coexistence-glass-surfaces-vs-other-ui-plugins) first.
-
-<a href="https://github.com/elysia395/dsh-wallpaper-engine/releases/download/media-v1/better-sidebar-font.png">
-  <img src="https://github.com/elysia395/dsh-wallpaper-engine/releases/download/media-v1/better-sidebar-font.png" alt="Sidebar glass and font adaptation">
-</a>
-
-<h2 id="development">Development</h2>
-
-Bug reports, platform feedback, documentation fixes and feature PRs are welcome. Include host / plugin versions, OS, wallpaper type, reproduction steps and sanitized logs.
-
-- [How it works](docs/HOW-IT-WORKS.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Upgrading](docs/UPGRADING.md)
-- [Changelog](docs/CHANGELOG.md) · [Coexistence](docs/en/HOW-IT-WORKS.md#coexistence-glass-surfaces-vs-other-ui-plugins) · [Code structure](docs/CODE-STRUCTURE.md)
-- [Contributing](CONTRIBUTING.md) · [Release process](CONTRIBUTING.md#发布流程维护者)
-
-<h2 id="community">Community</h2>
-
-<p align="center">
-  <a href="lib/about/qq-group.png"><img src="lib/about/qq-group.png" alt="QQ group: DSHWE | LLM (fortune-telling)" width="260" height="259"></a>
-  &nbsp;
-  <a href="lib/about/douyin-group.png"><img src="lib/about/douyin-group.png" alt="Douyin group: dshwe 2" width="260" height="260"></a>
-</p>
-
-<h2 id="star-history">Star history</h2>
-
-<a href="https://star-history.com/#elysia395/dsh-wallpaper-engine&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=elysia395/dsh-wallpaper-engine&amp;type=Date&amp;theme=dark">
-    <img src="https://api.star-history.com/svg?repos=elysia395/dsh-wallpaper-engine&amp;type=Date" alt="Upstream Star History" width="960">
-  </picture>
-</a>
-
-<h2 id="special-thanks">Special Thanks</h2>
-
-Special thanks to all contributors for their contributions to this project ❤️
-
-<a href="https://github.com/elysia395/dsh-wallpaper-engine/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=elysia395/dsh-wallpaper-engine" alt="Contributors">
-</a>
-
-<p align="center"><sub>Code is released under the <a href="LICENSE">MIT License</a>. Wallpaper, character and font assets may use different licenses; check <a href="assets/readme/SOURCES.md">asset sources</a> before redistribution or commercial use.</sub></p>
+The fork maintains its own HarmonyOS adaptation, mobile gate, and distribution. Copyrights, designs, and implementation of the original project belong to its author and upstream contributors. Before redistributing wallpaper, character, or font assets, also check the upstream [asset notices](https://github.com/elysia395/dsh-wallpaper-engine/blob/main/assets/readme/SOURCES.md).

@@ -1,166 +1,108 @@
 <div align="center">
-
-<p>
-  <a href="README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/key-lang-zh-dark.png"><img src="assets/readme/key-lang-zh-light.png" alt="中文" height="60"></picture></a>
-  <a href="README.en.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/key-lang-en-dark.png"><img src="assets/readme/key-lang-en-light.png" alt="English" height="48"></picture></a>
-  <a href="README.beginner.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/key-lang-start-dark.png"><img src="assets/readme/key-lang-start-light.png" alt="入门指南" height="48"></picture></a>
-</p>
-
-<h1>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/hero-dark.png">
-    <img src="assets/readme/hero-light.png" alt="DSH Wallpaper Engine" width="1440">
-  </picture>
-</h1>
-
-[![npm Version](https://img.shields.io/npm/v/dsh-plugin-wallpaper-engine-ohos?style=flat-square&logo=npm&label=npm&color=8fd6a0&labelColor=5a544a)](https://www.npmjs.com/package/dsh-plugin-wallpaper-engine-ohos) [![正式主仓 Stars](https://img.shields.io/github/stars/elysia395/dsh-wallpaper-engine?style=flat-square&label=Upstream%20Stars&color=ffd84a)](https://github.com/elysia395/dsh-wallpaper-engine/stargazers)[![正式发布](https://img.shields.io/github/v/release/elysia395/dsh-wallpaper-engine?style=flat-square&label=Upstream%20Release&color=8fd6a0)](https://github.com/elysia395/dsh-wallpaper-engine/releases) [![npm 月下载量](https://img.shields.io/npm/dm/dsh-plugin-wallpaper-engine-ohos?style=flat-square&label=npm%20Downloads&color=8fd6a0)](https://www.npmjs.com/package/dsh-plugin-wallpaper-engine-ohos)
-<p>
-  <a href="https://trendshift.io/repositories/170341" target="_blank"><img src="https://raw.githubusercontent.com/elysia395/dsh-wallpaper-engine/badges/trendshift-daily.svg" alt="Trendshift · JavaScript 日榜最好名次" width="250" height="55"></a>
-  <a href="https://trendshift.io/repositories/170341" target="_blank"><img src="https://raw.githubusercontent.com/elysia395/dsh-wallpaper-engine/badges/trendshift-weekly.svg" alt="Trendshift · JavaScript 周榜最好名次" width="250" height="55"></a>
-</p>
-
-<p>
-  <a href="#快速开始"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/key-get-dark.png"><img src="assets/readme/key-get-light.png" alt="安装使用 GET" height="48"></picture></a>
-  <a href="README.beginner.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/key-setup-dark.png"><img src="assets/readme/key-setup-light.png" alt="新手指南 SETUP" height="48"></picture></a>
-  <a href="docs/README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/key-docs-dark.png"><img src="assets/readme/key-docs-light.png" alt="文档 DOCS" height="48"></picture></a>
-  <a href="https://github.com/elysia395/dsh-wallpaper-engine/releases"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/key-release-dark.png"><img src="assets/readme/key-release-light.png" alt="发布页 RELEASE" height="48"></picture></a>
-</p>
-
+  <img src="icon.png" alt="DSH Wallpaper Engine 鸿蒙移动版" width="136">
+  <h1>DSH Wallpaper Engine · 鸿蒙移动版</h1>
+  <p><strong>把 Wallpaper Engine 的本地壁纸，带进手机上的 DSHM 对话界面。</strong></p>
+  <p>
+    <a href="https://github.com/HDZM1949/wallpaper-engine-ohos/releases/tag/v1.5.4-ohos.3"><img src="https://img.shields.io/badge/release-v1.5.4--ohos.3-0ea5e9?style=flat-square" alt="当前版本 v1.5.4-ohos.3"></a>
+    <a href="OHOS.md"><img src="https://img.shields.io/badge/platform-HarmonyOS%207%20%C2%B7%20DSHM-2563eb?style=flat-square" alt="目标平台：HarmonyOS 7 手机上的 DSHM"></a>
+    <a href="https://github.com/elysia395/dsh-wallpaper-engine/releases/tag/v1.5.4"><img src="https://img.shields.io/badge/upstream-v1.5.4-7c3aed?style=flat-square" alt="基于上游 v1.5.4"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-16a34a?style=flat-square" alt="MIT License"></a>
+  </p>
+  <p><a href="README.en.md">English</a> · <a href="OHOS.md">鸿蒙适配说明</a> · <a href="https://github.com/elysia395/dsh-wallpaper-engine">上游原作</a></p>
 </div>
 
-<h2 id="简介"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/section-intro-dark.png"><img src="assets/readme/section-intro-light.png" alt="INTRO · 简介" width="1440"></picture></h2>
+> **原作说明**
+>
+> 本项目是 [elysia395/dsh-wallpaper-engine](https://github.com/elysia395/dsh-wallpaper-engine) 的**非官方鸿蒙 / DSHM 适配分支**，不是上游官方发行版。
+>
+> 原作由 [elysia395（GitHub 显示名 Chensy，上游赞赏署名“生鱼”）](https://github.com/elysia395) 创作并维护，采用 MIT License。本分支基于上游 `v1.5.4`（commit `08f47c6`）改造，保留原有 `LICENSE` 与署名。喜欢这个项目，请优先给[上游原作](https://github.com/elysia395/dsh-wallpaper-engine)点个 Star；赞赏与社区渠道以上游 README 为准，本分支不单独收款。
 
-把本机 **Wallpaper Engine** 的 Scene、Web 与视频壁纸带进 DSH 对话界面，再配上液态玻璃、字体、吉祥物与可分享的外观预设。插件不向 agent 注册工具、不注入提示文本，**不增加模型 token 开销**。
+> **当前状态**
+>
+> `1.5.4-ohos.3` 是**首个真机验证可用版**。已在 HarmonyOS 7 手机上通过 DSHM `0.2.3-alpha.3+dshm.28` 确认：可安装，无模块缺失或同步报错，壁纸正常运行，创意工坊入口已隐藏。长时间 Scene 渲染的帧率、发热以及锁屏 / 后台恢复尚未做专项测量。
 
-<a id="界面预览" href="https://github.com/elysia395/dsh-wallpaper-engine/releases/download/media-v1/main-interface.gif">
-  <img src="https://github.com/elysia395/dsh-wallpaper-engine/releases/download/media-v1/main-interface.gif" alt="DSH 对话界面中的壁纸、液态玻璃与吉祥物演示" width="960">
-</a>
+## 这版有什么不同
 
-<p align="center"><sub>真实界面演示；历史素材与当前安装版本可能略有不同。</sub></p>
+- **手机本地壁纸库**：把电脑上已有的 Wallpaper Engine 项目复制进手机即可选用，不需要在手机里安装 Steam 或启动 Wallpaper Engine。自动扫描 DSHM 可见的下载目录和 `DSHM/wallpapers`，也支持 `DSH_WE_LOCAL_LIBRARY_ROOTS`。
+- **触屏优先**：在只有粗指针的手机 / 平板上自动隐藏依赖桌面二进制的创意工坊入口；放大滑杆触控区域，并让纵向滑动优先滚动面板，减少误触改值。
+- **为手机减负的精简运行时**：只挂载壁纸主行与 `media-bridge` 行，不加载液态玻璃、字体、特效、3D 视差、桌宠联动、公告等桌面装饰行，也不启动桌面媒体 helper 或系统音频采集。
+- **OpenHarmony 细节兼容**：绕过 OpenHarmony 上缺失的 `realpathSync.native`，用更适合宿主文件系统的存在性探测，并把带浏览器半边的子包依赖显式声明，避免 DSHM 冷启动时出现 `missed the module table`。
+- **独立 `ohos` 命名空间**：主包与 8 个子包统一使用 `-ohos` 包名，不再和上游 npm 包共用身份，避免更新时互相覆盖。**不要和原版同时启用**，两套的行 id 与界面落点仍然相同。
+- **独立安装分发**：为本分支的 DSHM 安装维护单独的分发 tag，不把构建产物提交进 `main`。当前可用入口见下方[安装](#安装)。
 
-<h2 id="目录"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/section-index-dark.png"><img src="assets/readme/section-index-light.png" alt="目录" width="1440"></picture></h2>
+本项目刻意不是桌面版功能的全集：液态玻璃外观、系统字体、点击 / 拖尾特效、3D 视差、桌宠联动、Steam 创意工坊下载、DepotDownloader、ffmpeg 转码等桌面能力未纳入移动运行时。
 
-<table>
-  <tr>
-    <td width="40%" valign="middle">
-      <ul>
-        <li><a href="#界面预览">界面预览</a> · <a href="#主要能力">主要能力</a> · <a href="#支持哪些壁纸">支持哪些壁纸</a></li>
-        <li><a href="#快速开始">快速开始</a> · <a href="#使用">使用</a> · <a href="#兼容与限制">兼容与限制</a></li>
-        <li><a href="#开发与贡献">开发与贡献</a> · <a href="#致谢">致谢</a></li>
-        <li><a href="#赞赏">赞赏</a> · <a href="#联系方式">联系方式</a></li>
-      </ul>
-    </td>
-    <td width="30%" align="center" valign="middle">
-      <a href="assets/readme/mascot-eating-rice-1280x1784.jpg">
-        <img src="assets/readme/mascot-eating-rice-1280x1784.jpg" alt="吉祥物干饭插画" width="320">
-      </a>
-    </td>
-    <td id="赞赏" width="30%" align="center" valign="middle">
-      <a href="assets/about/sponsor-fish.png"><img src="assets/about/sponsor-fish.png" alt="生鱼的赞赏码" width="260" height="260"></a>
-      <br><strong>生鱼的赞赏码</strong>
-      <br><sub>项目保持开源，赞赏完全自愿，不影响安装、使用或问题反馈。</sub>
-    </td>
-  </tr>
-</table>
+## 支持的壁纸
 
-<h2 id="主要能力"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/section-features-dark.png"><img src="assets/readme/section-features-light.png" alt="能做什么" width="1440"></picture></h2>
+从本机目录读取标准 Wallpaper Engine 项目（以 `project.json` 识别），保留上游主链路的 **Scene / Web / 视频 / 图片（含幻灯片项目）** 能力：
 
-- **壁纸**：Scene / Web 实时渲染，Video 直接播放；支持自定义图片 / 视频上传与 WE 项目目录。
-- **外观**：设置窗、对话区与侧栏液态玻璃；配色、透明度、模糊、边框与字体可调。
-- **玻璃子包**：液态玻璃是独立子包行 `wallpaper-engine-glass`，可在插件管理器单独停用；停用后，除内容区壁纸外界面回到宿中原生外观，壁纸、字体与吉祥物等功能不受影响。
-- **扩展**：吉祥物、会话头像、点击 / 拖尾特效、3D 视差；可选桌宠联动 [dsh-pet-dshwe](https://github.com/Fish-under-sea/dsh-pet-dshwe)（dsh-pet 全量 fork），设置页卡片可一键安装，未装 / 关闭 / 版本过旧时回落原生吉祥物。
-- **壁纸库**：浏览并下载 Steam 创意工坊壁纸（首次扫码登录，之后免密）、筛选、隐藏 / 恢复、删除自己下载的壁纸、自动轮播；外观预设整套导入导出。
+- **Scene**：由内置 WebWallGL 实时渲染，不需要 Wallpaper Engine 在后台运行；
+- **Web**：项目内网页在沙箱中挂载，效果取决于网页对移动端 WebView 的适配；
+- **视频 / 图片**：直接使用本地资源播放或轮播。
 
-<h2 id="支持哪些壁纸"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/section-formats-dark.png"><img src="assets/readme/section-formats-light.png" alt="支持哪些壁纸类型" width="1440"></picture></h2>
+壁纸只在你的设备上读取和处理。手机端**不提供创意工坊浏览 / 下载 / 自动转码 / 系统音频反应**；复杂 Scene 项目在手机上的实际表现也会受 ArkWeb、WebGL 与硬件性能影响。
 
-| 类型 | 在 DSH 中的路径 | 支持情况 |
-|---|---|---|
-| **Scene（场景）** | 内置 WebWallGL 实时渲染，失败时按降级链回退 | 支持，不需要 WE 在后台运行 |
-| **Web（网页）** | 网页挂载、WE API 注入与沙箱隔离 | 支持；效果取决于网页与浏览器能力 |
-| **Video（视频）** | 浏览器播放，配合转码、帧率上限与暂停控制 | 支持 |
-| **Picture（图片 / 幻灯片项目）** | 读取 WE `preset` 项目的图片目录，按 WE 里设的周期在本机交叉淡化轮播 | 支持；图片不上传、留在本机 |
-| **自定义图片 / 视频** | 上传本地 JPG / PNG / MP4 | 支持，文件保存在本机 |
+## 安装
 
-Application（应用）类壁纸需要启动第三方程序，**不支持**，也不会进入壁纸库或轮播候选。
+当前已验证：**HarmonyOS 7 手机 + DSHM `0.2.3-alpha.3+dshm.28` + 本分支 `1.5.4-ohos.3`**。其他 DSHM / 系统版本尚未确认。
 
-<h2 id="快速开始"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/section-start-dark.png"><img src="assets/readme/section-start-light.png" alt="快速开始" width="1440"></picture></h2>
+1. 先在 **设置 → 插件** 中停用或卸载旧的原版 `dsh-plugin-wallpaper-engine`（包括此前用其它地址安装的版本），然后重启 DSHM。
+2. 打开 DSHM 的安装插件入口，粘贴下面的 GitHub 简写：
 
-前置：**Node.js >= 22.12.0**、**DSH 0.2/0.3 内核**（含 `0.2.0-rc.1+` 与 `0.3.0-rc.1+`）与 **pnpm**。安装前完全退出 DSH。
+   ```text
+   github:HDZM1949/wallpaper-engine-ohos#dshm-v1.5.4-ohos.3
+   ```
 
-**npm（推荐）**
+3. 安装完成后，从后台彻底划掉 DSHM 再重新打开。插件详情应显示主包 `dsh-plugin-wallpaper-engine-ohos`、版本 `1.5.4-ohos.3`，两个组件均在运行。
+
+> [!WARNING]
+> 不要安装当前 DSHM 不支持的 GitHub Release `.tgz` 链接，也不要把地址里的分发 tag 换成 `main`。当前 DSHM 会把 Release 链接误作仓库源码页下载，而源码 `main` 按仓库规则不携带浏览器产物，都会造成“装上了但模块没加载”。原因、分发构建方式和排障步骤见 [OHOS.md](OHOS.md#手机安装dshm)。
+
+本分支目前没有发布到 npm，不要使用 `npm add dsh-plugin-wallpaper-engine-ohos` 一类命令。安装完成后，其余原有的桌面装饰行会自动进入“不可用”状态；这是本分支有意裁剪，不是安装失败。
+
+### 把壁纸放进手机
+
+1. 在电脑的 Steam 库中找到 Wallpaper Engine 项目：安装版通常在 `steamapps/common/wallpaper_engine/projects/{defaultprojects,myprojects}/<项目>`，已订阅的创意工坊项目通常在 `steamapps/workshop/content/431960/<id>`。
+2. 把**整个项目文件夹**复制到手机内部存储：
+
+   ```text
+   内部存储/Download/com.dshm.dshclient/wallpapers/<项目名>/
+   ```
+
+   文件夹里应有 `project.json` 和对应资源。也可以改放到 `/storage/Users/currentUser/DSHM/wallpapers/<项目名>/`。
+3. 回到 DSHM，打开插件设置里的壁纸库，选择刚放进来的项目。若列表没有刷新，彻底关闭 DSHM 后重开。
+
+需要自定义扫描目录时，可设置 `DSH_WE_LOCAL_LIBRARY_ROOTS`（多个目录用逗号或分号分隔）。完整说明见 [OHOS.md](OHOS.md#手机本地壁纸库)。
+
+## 已知边界
+
+- 当前首期目标与真机验证范围是 **HarmonyOS 7 手机竖屏**；平板、2in1 与鸿蒙 PC 未验证。
+- 真机已经确认“能安装、能启动、基本壁纸功能正常”；**Scene 壁纸的画质 / 帧率 / 发热、长时间播放、锁屏或切后台后的恢复**仍待专项测试，不应把本版当作已经完成这些验收。
+- 桌面装饰行不挂载是有意为之。即使装有对应子包，也不要在移动端期待液态玻璃、字体、特效、视差或桌宠联动可用。
+- 原版与 `-ohos` 版不能同时启用；如果误装过旧版，请先停用 / 卸载旧版并重启，再安装本分支。
+- 本分支基于上游 `v1.5.4`，上游之后的更新尚未合入。
+
+## 开发与验证
+
+需要 Node.js ≥ 22.12.0。浏览器端产物不入库，修改 `src/**` 或子包源码后必须先重建，不要手改 `lib/client.js` 或子包产物：
 
 ```sh
-dsh plugin --profile web add dsh-plugin-wallpaper-engine-ohos
+npm ci --ignore-scripts
+npm run build
+npm run verify:static
+npm run verify:ohos
+npm run smoke
 ```
 
-桌面端把 `web` 改为 `desktop`。
+- `npm run verify:ohos` 是本分支的移动硬门：复用上游适用于移动端的守卫，并增加客户端依赖回归；桌面专用守卫在脚本中具名排除。
+- 上游桌面口径的 `npm run verify` 仍保留原样，其中若干守卫要求挂载全部桌面装饰行，**不适用于这个有意裁剪的移动分支**，不能把它的失败误判为移动门禁失败。
+- 构建、分发 tag、签名与媒体组件细节见 [OHOS.md](OHOS.md)；贡献约定见 [AGENTS.md](AGENTS.md) 与 [CONTRIBUTING.md](CONTRIBUTING.md)。上游的桌面架构与完整功能文档仍是理解壁纸渲染主链路的参考。
 
-本仓按**多包发布集**发布：主包与同版本子包一起解析（具体包数、tarball 数与 `publishOrder` 见[发布流程](CONTRIBUTING.md#发布流程维护者)，各版本变化见[变更记录](docs/CHANGELOG.md)）。
+## 原作与许可
 
-**源码**
+- 原作：[elysia395/dsh-wallpaper-engine](https://github.com/elysia395/dsh-wallpaper-engine)
+- 原作者：[elysia395（Chensy；上游赞赏署名“生鱼”）](https://github.com/elysia395)
+- 许可：[MIT License](LICENSE)（保留原作版权声明）
+- 本分支维护者：[HDZM1949](https://github.com/HDZM1949)
 
-```sh
-node scripts/install-source.mjs --profile desktop --dsh-home "<DSH 数据目录>" --app-closed
-```
-
-源码安装会构建客户端并注册主包与子包；安装后不要移动或删除源码目录。完整说明见 [安装与升级](docs/UPGRADING.md) 与 [贡献指南](CONTRIBUTING.md)；没有命令行经验请先看 [入门指南](README.beginner.md)。
-
-<h2 id="使用"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/section-usage-dark.png"><img src="assets/readme/section-usage-light.png" alt="使用" width="1440"></picture></h2>
-
-1. 打开 **设置 → Wallpaper Engine → 壁纸库**，或在聊天顶部从吉祥物拉绳进入壁纸仓库。
-2. 在页内壁纸库选择缩略图，按需调整播放与外观；修改即时生效并保存到宿主端。
-3. 暂停 / 播放只控制当前播放；清除当前壁纸不会删除原文件。
-
-<a href="https://github.com/elysia395/dsh-wallpaper-engine/releases/download/media-v1/settings-ui.gif">
-  <img src="https://github.com/elysia395/dsh-wallpaper-engine/releases/download/media-v1/settings-ui.gif" alt="设置界面功能展示">
-</a>
-
-<a href="https://github.com/elysia395/dsh-wallpaper-engine/releases/download/media-v1/wallpaper-library.gif">
-  <img src="https://github.com/elysia395/dsh-wallpaper-engine/releases/download/media-v1/wallpaper-library.gif" alt="壁纸库与壁纸仓库">
-</a>
-
-<h2 id="兼容与限制"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/section-compat-dark.png"><img src="assets/readme/section-compat-light.png" alt="兼容与限制" width="1440"></picture></h2>
-
-- Windows / macOS / Linux 使用同一份源码；macOS 没有 WE 客户端，可上传图片 / 视频或指向 WE 项目目录。
-- Scene 渲染依赖浏览器 WebGL 与显卡驱动，复杂工坊项目可能存在兼容差异；失败会逐级降级。
-- 遮挡暂停、窗口失焦暂停与音频回环采集按平台适配。
-- 与其他皮肤 / 插件同时启用时，先看 [共存说明](docs/HOW-IT-WORKS.md#共存玻璃表面与其他-ui-插件)。
-
-<a href="https://github.com/elysia395/dsh-wallpaper-engine/releases/download/media-v1/better-sidebar-font.png">
-  <img src="https://github.com/elysia395/dsh-wallpaper-engine/releases/download/media-v1/better-sidebar-font.png" alt="侧栏玻璃与字体适配">
-</a>
-
-<h2 id="开发与贡献"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/section-develop-dark.png"><img src="assets/readme/section-develop-light.png" alt="开发与贡献" width="1440"></picture></h2>
-
-欢迎提交 Bug 复现、平台兼容反馈、文档修正和功能 PR。反馈时请附宿主 / 插件版本、操作系统、壁纸类型、复现步骤与脱敏日志。
-
-- [工作原理](docs/HOW-IT-WORKS.md) · [故障排查](docs/TROUBLESHOOTING.md) · [升级指南](docs/UPGRADING.md)
-- [更新记录](docs/CHANGELOG.md) · [共存说明](docs/HOW-IT-WORKS.md#共存玻璃表面与其他-ui-插件) · [代码结构](docs/CODE-STRUCTURE.md)
-- [贡献指南](CONTRIBUTING.md) · [发布流程](CONTRIBUTING.md#发布流程维护者)
-
-<h2 id="联系方式"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/section-community-dark.png"><img src="assets/readme/section-community-light.png" alt="联系方式" width="1440"></picture></h2>
-
-<p align="center">
-  <a href="lib/about/qq-group.png"><img src="lib/about/qq-group.png" alt="QQ 群：DSHWE | LLM 赛博算命群" width="260" height="259"></a>
-  &nbsp;
-  <a href="lib/about/douyin-group.png"><img src="lib/about/douyin-group.png" alt="抖音群：dshwe 交流 2 群" width="260" height="260"></a>
-</p>
-
-<h2 id="star-history"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/section-stars-dark.png"><img src="assets/readme/section-stars-light.png" alt="Star History" width="1440"></picture></h2>
-
-<a href="https://star-history.com/#elysia395/dsh-wallpaper-engine&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=elysia395/dsh-wallpaper-engine&amp;type=Date&amp;theme=dark">
-    <img src="https://api.star-history.com/svg?repos=elysia395/dsh-wallpaper-engine&amp;type=Date" alt="上游项目 Star History 趋势图" width="960">
-  </picture>
-</a>
-
-<h2 id="致谢"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/section-credits-dark.png"><img src="assets/readme/section-credits-light.png" alt="致谢" width="1440"></picture></h2>
-
-感谢所有贡献者对本项目的贡献 ❤️
-
-<a href="https://github.com/elysia395/dsh-wallpaper-engine/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=elysia395/dsh-wallpaper-engine" alt="Contributors">
-</a>
-
-<p align="center"><sub>代码以 <a href="LICENSE">MIT License</a> 开源；壁纸、角色与字体素材的授权可能不同，再分发或商用前请核对 <a href="assets/readme/SOURCES.md">素材说明</a>。</sub></p>
+本分支的鸿蒙适配代码、移动门禁和分发方式由分支维护者负责；原作的版权、设计与实现归原作者及上游贡献者所有。再次分发壁纸、角色或字体素材前，请同时核对上游的[素材说明](https://github.com/elysia395/dsh-wallpaper-engine/blob/main/assets/readme/SOURCES.md)。
