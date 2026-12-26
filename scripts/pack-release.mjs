@@ -61,12 +61,14 @@ function packDirectory(run, pkgDir, outputDir, file) {
   rmSync(tmp, { recursive: true, force: true });
 }
 
-export function releaseManifest(main, children) {
+export function releaseManifest(main, children, options = {}) {
   const manifest = structuredClone(main);
   manifest.dependencies = { ...manifest.dependencies };
+  const assetBaseUrl = options.assetBaseUrl === undefined ? '' : String(options.assetBaseUrl).replace(/\/+$/, '');
   for (const child of children) {
     if (!child.name || !/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(child.version || '')) throw new Error('Invalid child version: ' + child.name);
-    manifest.dependencies[child.name] = child.version;
+    const file = child.name.replace(/^@/, '').replaceAll('/', '-') + '-' + child.version + '.tgz';
+    manifest.dependencies[child.name] = assetBaseUrl ? assetBaseUrl + '/' + file : child.version;
   }
   delete manifest.devDependencies;
   delete manifest.scripts;
@@ -84,6 +86,15 @@ export function packRelease(options = {}, run = runTool) {
   assertNodeVersion();
   const root = resolve(options.root || ROOT);
   const main = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+  // A release tarball cannot rely on stock registry subpackages: media-bridge's
+  // browser half requires the main package's module to arrive first, and the
+  // mobile fork's client metadata is only in our built tarballs. Point every
+  // bundled child at the assets of this same release so pnpm installs the
+  // exact bytes we verify here. Tests of the pure helper keep the semver
+  // default when no assetBaseUrl is supplied.
+  const assetBaseUrl = options.assetBaseUrl === undefined
+    ? `https://github.com/HDZM1949/wallpaper-engine-ohos/releases/download/v${main.version}`
+    : options.assetBaseUrl;
   // OHOS mobile-lite fork: only the three subpackages the main host half imports
   // (and whose rows are kept) ship in the release set. The other bundles are
   // desktop decoration and would otherwise add ~20 MB (pet-link assets).
@@ -108,7 +119,7 @@ export function packRelease(options = {}, run = runTool) {
     if (!existsSync(source)) throw new Error('Missing package file: ' + item);
     copyEntryNoChmod(source, join(stage, item));
   }
-  const manifest = releaseManifest(main, children);
+  const manifest = releaseManifest(main, children, { assetBaseUrl });
   writeFileSync(join(stage, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
   const packages = [];
   for (const [index, p] of subs.entries()) {

@@ -83,7 +83,7 @@ const control = (desc, mutatedText, id) => {
 };
 
 control('删掉 docs 作业', dropJob(workflowText, 'docs'), 'job-structure');
-control('full 作业只剩 8 步', dropStep(dropStep(dropStep(workflowText, 'verify:bridge'), 'smoke'), 'verify:static'), 'step-floor');
+control('full 作业只剩 7 步', dropStep(dropStep(dropStep(workflowText, 'smoke'), 'verify:ohos'), 'verify:static'), 'step-floor');
 control('分类步骤不写 GITHUB_OUTPUT', removeLineMatching(workflowText, /--github-output/), 'changes-wiring');
 control('docs 作业偷偷跑 npm run verify', insertStepIntoJob(workflowText, 'docs', 'npm run verify', '顺手全量'), 'docs-fast-path');
 control('docs 作业去掉 mode 守卫', setJobIf(workflowText, 'docs', ''), 'docs-fast-path');
@@ -156,10 +156,10 @@ control('P03 补洞：outputs.mode 改指别的步骤输出', workflowText.split
 // 变量间接写：后续步不带 mode 字样也能覆写 ⇒ 后续步只认"碰没碰 GITHUB_OUTPUT"。
 control('P03 补洞：后续步骤用变量间接写 mode',
   insertStepIntoJob(workflowText, 'changes', 'printf "$OUT_KEY=docs" >> "$GITHUB_OUTPUT"', '间接覆写'), 'changes-wiring');
-control('full 漏掉 verify:bridge', dropStep(workflowText, 'verify:bridge'), 'full-coverage');
+control('full 漏掉 verify:ohos', dropStep(workflowText, 'verify:ohos'), 'full-coverage');
 control('full 漏掉 smoke', dropStep(workflowText, 'smoke'), 'full-coverage');
 control('full 把安装放到第一次 npm run 之后', swapStepsNamed(workflowText, 'npm ci', 'verify:static'), 'full-coverage');
-control('给 verify 加 continue-on-error', setContinueOnError(workflowText, 'verify', true), 'soft-tier');
+  control('给 verify:ohos 加 continue-on-error', setContinueOnError(workflowText, 'verify:ohos', true), 'soft-tier');
 // 信任边界负对照：判定脚本不再从 base 树取（把 overlay 的 git show 全换成 true）⇒ trusted-gate 必须红。
 control('去掉 base 树判定脚本 overlay（判定器变回 PR 树）', workflowText.replace(/git show/g, 'true'), 'trusted-gate');
 // 二审 F01 P02：PR 分支的 BASE=FETCH_HEAD 换成 github.sha —— pull_request 事件下那是

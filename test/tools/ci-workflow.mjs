@@ -33,11 +33,12 @@
 export const CI_WORKFLOW_REL = '.github/workflows/verify.yml';
 
 /**
- * `full` 作业上 `npm run <script>` 步骤的**有序**序列 —— 完整验证链原样保留，不因分流缩水。
- * 改动它等于改动"哪些门在 PR 上真的会拦人"，因此必须显式、成对地改这份清单与 workflow。
+ * `full` 作业上 `npm run <script>` 步骤的**有序**序列。移动裁剪分支把结构性守卫换为
+ * verify:ohos，并不再跑系统媒体中间件的 provision E2E（OHOS 分支禁用系统媒体采集，
+ * 适用性守卫里的 verify-media-bridge 仍以软档运行）。改序列必须同步改测试与 workflow。
  */
 export const EXPECTED_NPM_SEQUENCE = [
-  'verify:static', 'build', 'verify', 'verify:bridge', 'smoke',
+  'verify:static', 'build', 'verify:ohos', 'smoke',
 ];
 
 /** `full` 必须按序包含的完整验证链（与上面的完整序列一致；判据名按"覆盖责任"表达）。 */

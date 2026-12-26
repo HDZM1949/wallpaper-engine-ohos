@@ -136,7 +136,9 @@ export function compositionDiff(chains) {
  * 判据见 `test/verify-guard-chain.mjs` ⑤（正判据与负对照走 `offChainDiff` 同一个函数）。
  */
 export const OFF_CHAIN_WHY = {
-  'verify-pet-hotplug-integration.mjs': '真实 Cordis 正式桥接生命周期入口；需要宿主 peer 模块，独立运行，不下载或修改官方 pet。',
+    'verify-ohos.mjs': '鸿蒙移动裁剪分支的 CI 门禁入口（npm run verify:ohos）：复用上游 verify 清单、具名排除桌面专用守卫并执行移动回归；它不是单条判据，也不进上游 verify:all。',
+    'verify-ohos-client-deps.mjs': '由 npm run verify:ohos 在链首执行的客户端 external 回归（防 DSHM missed module table）；不进上游桌面 verify 链。',
+    'verify-pet-hotplug-integration.mjs': '真实 Cordis 正式桥接生命周期入口；需要宿主 peer 模块，独立运行，不下载或修改官方 pet。',
   'verify-pet-sidebar-glass-browser-case.mjs': '用例模块由链上的 verify-glass-runtime-browser.mjs 导入并执行，使用其 CDP 会话，不是独立命令。',
   'verify-composer-fixed-browser-case.mjs': '输入卡 fixed 浮层用例由链上的 verify-glass-runtime-browser.mjs 导入并执行，复用其 CDP 会话和构建产物，不是独立命令。',
   'verify-dark-window-browser-case.mjs': '#431 空窗态可读性用例由链上的 verify-glass-runtime-browser.mjs 导入并执行，复用其 CDP 会话与构建产物，不是独立命令。',

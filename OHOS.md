@@ -3,10 +3,10 @@
 > 基线：上游 tag `v1.5.4`（commit `08f47c6`，2026-12-13；与 npm 上已发布的
 > 主包 / 子包 1.5.4 一致），MIT。刻意不用 2026-12-21 的 main：它已经比 1.5.4 发布版
 > 领先数百个文件，而拆包安装时子包仍从 npm 拉 1.5.4，混用会错位。
-> 本分支版本：`1.5.4-ohos.1`。首期只验收 **HarmonyOS 7 手机竖屏**（DSHM
+> 本分支版本：`1.5.4-ohos.2`。首期只验收 **HarmonyOS 7 手机竖屏**（DSHM
 > `0.2.3-alpha.3+dshm.28`，ArkWeb），平板 / 2in1 / 鸿蒙 PC 留到以后。
 
-## 已经在真机验证过的能力
+## 基线已经在真机验证过的能力（原版 1.5.4 + 热补丁，不是 ohos.2 正式包）
 
 - 插件装得上、能挂载，DSHM 的 ArkWeb 能加载客户端 bundle。
 - 本地 Wallpaper Engine 项目库能被扫描：图片、网页、场景（scene）项目都出现在清单里。
@@ -56,6 +56,23 @@
 8. **打包脚本适配 hmdfs**（`scripts/pack-release.mjs`）
    手机用户目录不支持 `chmod`，`cpSync` 会 EPERM；改成不保留权限的字节复制，并把 `npm pack`
    改为 `pnpm pack`（DSHM 自带的是 pnpm 9）。`engines.dsh` 也为 DSHM 预发布版本加了兼容项。
+9. **客户端静态依赖显式化**（`packages/{media-bridge,fonts,fx,glass,parallax,pet-link}/package.json`）
+   这六个子包的客户端工厂在求值期执行 `require("dsh-plugin-wallpaper-engine")`。除了上游的
+   `dsh.client.inject`，现在同时写入 `dsh.client.external: ["dsh-plugin-wallpaper-engine"]`。
+   ohos.1 在 DSHM 上出现 `require("dsh-plugin-wallpaper-engine") missed the module table`：
+   隔离探测的 boot 图把 media-bridge 排在主包之前；补 `external` 后主包稳定排在前，
+   DSH 0.2.3 / 0.3 的探测都通过。`test/verify-ohos-client-deps.mjs` 是这项的回归守卫。
+10. **发布主包引用同一 Release 的子包资产**（`scripts/pack-release.mjs`）
+    主包 `.tgz` 的三个运行子包依赖不再指向 npm 上的 stock 1.5.4，而是指向同一 release
+    目录下的已构建 `.tgz`。这样装主包时就会拿到带 `external` 修正的 media-bridge，
+    不会被 stock 子包重新带坏。`pnpm 9.15.9` 已用本地 HTTP 镜像验证；DSH 0.3 自带的
+    pnpm 11 默认 `blockExoticSubdeps` 会拒绝 URL 型子依赖，所以这份移动构建面向 DSHM，不是桌面 DSH。
+11. **移动分支 CI 门禁**（`test/verify-ohos.mjs`、`.github/workflows/verify.yml`）
+    CI 的 full 腿改跑 `npm run verify:ohos`：复用上游 `verify` 的有序清单，具名排除 14 个
+    按桌面全量契约写死的守卫（9 行 / 8 子包同号 / 全量发布集 / 旧生成索引），另加客户端依赖回归。
+    CI 也不再跑 `verify:bridge` 的 provision 端到端：系统媒体采集在 OHOS 上明确禁用，
+    该通道不属于移动门禁；`verify:ohos` 里仍有适用性守卫的 media-bridge 软档。
+    上游 `npm run verify` 与 `verify:all` 保留原样，不把它们记为全绿。
 
 ## 还没做 / 不在这一版
 
@@ -94,7 +111,11 @@ node scripts/pack-release.mjs        # 生成整套 release tgz（输出在 dist
 
 微信/QQ 等传文件时注意不要把 `project.json` 压成单个文件或套多一层目录。
 
-## 安装到 DSHM（尚未完成正式安装）
+## 安装到 DSHM
+
+目标版本是 **`1.5.4-ohos.2`**。`1.5.4-ohos.1` 已被本版替代：它把 `media-bridge` 等子包留给
+npm stock 1.5.4，而 stock 包没有本分支的 `external` 声明，DSHM 上会在客户端启动时报
+`require("dsh-plugin-wallpaper-engine") missed the module table`。
 
 **不要把 GitHub 仓库地址当作可安装包直装。** 2026-12-26 用 DSHM 同款 pnpm 9.15.9
 实测：`pnpm add github:HDZM1949/wallpaper-engine-ohos` 会从 codeload 拉源码 tarball，
@@ -102,16 +123,15 @@ node scripts/pack-release.mjs        # 生成整套 release tgz（输出在 dist
 装出的主包缺少 `lib/client.js`，浏览器半边无法加载。该产物按仓库规则不入库，只在构建 /
 发布时生成，所以这不是“换一个 Git 地址”能解决的问题。
 
-仍可走的路径（都还没在 DSHM 真机验证）：
+请用 GitHub Release `v1.5.4-ohos.2` 的**主包 `.tgz` URL**（或下载后的本地绝对路径）：
+`https://github.com/HDZM1949/wallpaper-engine-ohos/releases/download/v1.5.4-ohos.2/dsh-plugin-wallpaper-engine-1.5.4-ohos.2.tgz`
 
-- 把 `dist/release/set-*/` 的已构建 `.tgz` 放到 GitHub Release 或手机可访问的 HTTPS 地址。
-  DSH 0.3 的安装规格接受 `.tgz` 的绝对路径或 HTTPS URL；DSHM 的插件页是否同样接受，需要真机确认。
-- 正式发到 npm 后再按版本安装；同名包属于上游，不能覆盖。改名还要同步客户端模块 id 与子包
-  `require(...)`，代价较高。
-
-仓库根 `package.json` 已把主包静态 import 的三个子包（`about-notice`、`mascot-avatar`、
-`media-bridge`）放进 `dependencies`；这些版本指向 npm 上的 stock 1.5.4 子包，其余子包按
-`cordis.patch.yml` 不挂载。主包的 OHOS config mask 会挡住 stock `media-bridge` 的媒体采集。
+- 主包清单里的 `about-notice` / `mascot-avatar` / `media-bridge` 依赖已改为同一 Release 的资产 URL；
+  安装主包会自动取到本分支构建的三个子包。`webwallgl`、`x11` 仍从 npm 取。
+- pnpm 9.15.9 已验证这种 URL 型子依赖可以解析；DSHM 插件页是否同样接受 HTTPS tgz URL 仍需真机确认。
+  DSH 0.3 自带的 pnpm 11 默认会以 `ERR_PNPM_EXOTIC_SUBDEP` 拒绝这种子依赖，这份资产不用于桌面 DSH。
+- 发布到 npm 不是本分支当前路径：同名包属于上游不能覆盖，改名还要同步客户端模块 id 与
+  子包 `require(...)`。
 
 > 替换现有 `1.5.4` 前，建议先在 DSHM 设置 → 插件里停用/卸载旧版并重启，装好本分支后再重启一次。
 > 当前手机上正在跑的是“原版 1.5.4 + 本地热补丁”，与本分支行为接近，但本分支的裁剪行、
@@ -131,22 +151,30 @@ node scripts/pack-release.mjs        # 生成整套 release tgz（输出在 dist
 
 - 环境：Node v24.19.0 / npm 12.2.3。`npm ci --ignore-scripts`、`npm run lint`、
   `npm run typecheck` 均通过；`package-lock.json` 已随根清单版本 / 依赖变化重新锁定。
+- `npm run verify:static`、`npm run smoke` 通过；移动门禁 `npm run verify:ohos`
+  111 步全过（110 条适用上游步骤 + 客户端依赖回归，14 条桌面专用具名排除）。
 - `node scripts/build-client.mjs`：成功，主包 `lib/client.js` 为 2,936,619 B；
   `verify-client-sync` 通过。
 - `node scripts/pack-release.mjs --output dist/release`：成功，生成 4 个 tgz（主包
-  1.5.4-ohos.1 + `about-notice` / `mascot-avatar` / `media-bridge` 三个 1.5.4 子包），
+  1.5.4-ohos.2 + `about-notice` / `mascot-avatar` / `media-bridge` 三个 1.5.4 子包），
   产物在 `dist/release/set-*/` 最新的一组。
 - 用 pnpm 9.15.9 在临时 consumer 安装主包 tgz 成功；装出的 `lib/client.js` 为
-  2,936,619 B，版本 1.5.4-ohos.1。该次安装拿的是 npm 上 stock 1.5.4 子包
-  （`media-bridge` 没有本分支的早退，靠主包 `readConfig()` 的 OHOS mask 兜底）；
-  这只验证 tarball 内容可安装，不等于 DSHM 插件页验收。
+  2,936,619 B。ohos.2 又用本地 HTTP 镜像验证：主包的 URL 型子依赖能安装，带出的
+  media-bridge 清单含 `dsh.client.external: ["dsh-plugin-wallpaper-engine"]`。
+- 隔离 DSH 0.3 / DSH 0.2.3-alpha.3 探测（本地 staging 镜像）抓取 `__DSH_BOOT__`：
+  修正后主包排在 media-bridge 之前，后者带 `external`；无头 Edge 加载页面没有
+  `missed the module table`（仅有已卸载 fonts 行的 fontsets 404）。这两个桌面探测为安装
+  URL 型子依赖在临时 profile 打开了 `blockExoticSubdeps: false`；DSHM 的 pnpm 9.15.9
+  不需要这个开关。
+- 真机尝试 ohos.1（主包 URL）时出现 `require("dsh-plugin-wallpaper-engine") missed the
+  module table`，设置与侧栏均未出现；ohos.2 是修复该问题后的待复测版本，尚未收到真机成功确认。
 - 独立 OHOS 冒烟通过：缺少 `realpathSync.native` 时路径围栏可回退；OpenHarmony 下
   `readConfig()` 把 `mediaIntegration` / `audioSource` 读成 `false` / `off` 且不改盘上原值；
   本地库根仅在 OpenHarmony 追加；`media-bridge` 的 `ensureMedia()` 在 OHOS 不读配置、
   不启动媒体后端。模拟使用 `Object.defineProperty(process, 'platform', …)` + 模块导出。
-- **上游全量守卫尚未全绿**：`npm run verify:all` 在第 7 步 `verify-component-visibility`
-  因 `cordis.patch.yml` 主动裁掉组件行而短路。绕过短路逐条跑余下步骤后，另有 14 个硬档守卫
-  仍按上游的“9 行 / 8 子包同号 / 全量发布集”旧契约报错（组件可见性、子包清单、路由 / token
-  生成索引、发布集数量、包发布形态等）；这些是主动裁剪与改版本号留下的预期差异，尚未改写
-  上游守卫。另有一个真实回归 `verify-scene-live`：它单独 eval `quick-panel.js` 时没有
+- **上游全量守卫尚未全绿**：`npm run verify:all` 仍会在 `verify-component-visibility`
+  因主动裁掉组件行而短路。CI 改跑 `npm run verify:ohos`，具名排除 14 个按上游
+  “9 行 / 8 子包同号 / 全量发布集”旧契约报错的桌面专用守卫，并增加客户端 external 回归。
+  上游守卫本身没有改写，`npm run verify` 仍会暴露这些预期差异。
+- 另有一个已修真实回归 `verify-scene-live`：它单独 eval `quick-panel.js` 时没有
   `weTouchOnly` 预置；已加独立求值兼容并重建，重跑 916 项通过。
