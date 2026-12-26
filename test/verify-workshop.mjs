@@ -1,0 +1,2041 @@
+#!/usr/bin/env node
+/**
+ * verify-workshop.mjs — 创意工坊族（宿主半边）的离线判据。
+ *
+ * 覆盖三块**纯函数/工厂**，都不触网、不 spawn：
+ *   ① lib/workshop.js：browse URL 拼装（端口自 browse.rs 的测试）、SSR HTML 解析、
+ *      标签组笛卡尔积与截断、类型推断、排序、命中判定、参数归一；
+ *   ② lib/depotdl.js：六平台 asset 名、下载 URL、可执行名、PATH 探测（注入 runCmd 夹具）、
+ *      detect 的探测顺序（注入 pathExists 夹具）；
+ *   ③ lib/download-manager.js：凭据状态（临时数据目录）、任务入队后缺工具直接失败。
+ *
+ * 为什么要有它：这些逻辑是"写错就静默零结果 / 静默不下载"的类别，且都在宿主侧、无法靠浏览器
+ * 手动测；离线判据把协议与参数格式钉住（与参考项目 Rust 侧单测同一批用例）。
+ *
+ * Usage: node test/verify-workshop.mjs
+ */
+import { strict as assert } from 'node:assert';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, symlinkSync, chmodSync, statSync } from 'node:fs';
+import { deflateRawSync } from 'node:zlib';
+import { getCACertificates } from 'node:tls';
+
+import {
+  APP_ID, PAGE_SIZE, MAX_COMBOS, MAX_UNION_PAGE, TYPE_TAG,
+  normalizeParams, resolveGroups, combosOf, buildBrowseUrl, parseBrowseHtml,
+  inferTypeFromTags, sortItems, itemMatches, createWorkshopService, describeFetchError, ensureSystemCA,
+} from '../lib/workshop.js';
+import {
+  DEPOTDL_VERSION, EXPECTED_DOWNLOAD_BYTES, LICENSE, SOURCE,
+  platformAsset, downloadUrl, resolveDownloadUrl, withPrefix, GH_PROXY_PREFIXES, binFileName, installDir, managedBinPath, homeDir,
+  ASSET_SHA256, sha256Hex, assertAssetDigest,
+  whichOnPath, whichOnPathAsync, probeVersion, detectDepotDownloader, unzipEntries,
+  installDepotDownloader, detectCached, detectCachedAsync, invalidateDetectCache, toolStatus, __detectTestSeam,
+} from '../lib/depotdl.js';
+import {
+  APP_ID as DM_APP_ID, credentialsPath, readCredentials, writeCredentials,
+  clearCredentials, credentialsStatus, markAuthResult, writeTokenCredentials, createDownloadManager, copyRecursive, extractQrBlock, normalizeQrText,
+  __aclTestSeam, __tokenWalkTestSeam,
+} from '../lib/download-manager.js';
+import { WORKSHOP_MAX_BYTES, isPreviewPrivateHost, proxyImage, registerWorkshopRoutes } from '../lib/routes/workshop.js';
+import { stripComments } from './tools/js-text.mjs';
+
+// 文本判据的取文面：扫码登录族已搬到 download-manager-qr.js ⇒ 两个文件拼起来读，
+// 否则「函数在哪个文件」一搬，判据就只剩一半源码（会静默变绿）。
+const NL_TXT = String.fromCharCode(10);
+const DM_FILES = ['../lib/download-manager.js', '../lib/download-manager-qr.js'];
+const dmAllSrc = () => DM_FILES.map((p) => readFileSync(new URL(p, import.meta.url), 'utf8')).join(NL_TXT);
+
+let failed = 0;
+const check = (name, fn) => {
+  try { fn(); console.log('  ✓ ' + name); }
+  catch (e) { console.log('  ✗ ' + name + ' — ' + (e && e.message)); failed += 1; }
+};
+/**
+ * 异步版判据（凭据状态接口改成 Promise 之后用）。
+ *
+ * ⚠️ **串行**执行，不并发：这些判据共用进程级 env（`DSH_WE_DATA_DIR` / `LOCALAPPDATA` /
+ * `DSH_WE_PASSWORD_POLICY`），一 yield 就可能被下一个块改掉 —— 原来的同步 `check` 不还控制权
+ * 所以没有这个问题，改成 async 之后必须排队跑。
+ * 调用点写 `await checkAsync(...)` 即是排队；**不要**改成 Promise.all 并发。
+ */
+let _asyncChain = Promise.resolve();
+const checkAsync = (name, fn) => {
+  _asyncChain = _asyncChain.then(async () => {
+    try { await fn(); console.log('  ✓ ' + name); }
+    catch (e) { console.log('  ✗ ' + name + ' — ' + (e && e.message)); failed += 1; }
+  });
+  return _asyncChain;
+};
+
+// 造一个最小 zip（Store/Deflate 两种都够用；读取侧不校验 CRC，这里也不填）。
+function buildZip(entries) {
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const e of entries) {
+    const name = Buffer.from(e.name, 'utf8');
+    const comp = deflateRawSync(e.data);
+    const uncomp = e.declaredSize || e.data.length;
+    const lh = Buffer.alloc(30);
+    lh.writeUInt32LE(0x04034b50, 0);
+    lh.writeUInt16LE(20, 4); lh.writeUInt16LE(0, 6); lh.writeUInt16LE(8, 8);
+    lh.writeUInt16LE(0, 10); lh.writeUInt16LE(0, 12);
+    lh.writeUInt32LE(0, 14);
+    lh.writeUInt32LE(comp.length, 18);
+    lh.writeUInt32LE(uncomp, 22);
+    lh.writeUInt16LE(name.length, 26); lh.writeUInt16LE(0, 28);
+    locals.push(lh, name, comp);
+    const ch = Buffer.alloc(46);
+    ch.writeUInt32LE(0x02014b50, 0);
+    ch.writeUInt16LE(20, 4); ch.writeUInt16LE(20, 6); ch.writeUInt16LE(0, 8); ch.writeUInt16LE(8, 10);
+    ch.writeUInt16LE(0, 12); ch.writeUInt16LE(0, 14); ch.writeUInt32LE(0, 16);
+    ch.writeUInt32LE(comp.length, 20); ch.writeUInt32LE(uncomp, 24);
+    ch.writeUInt16LE(name.length, 28); ch.writeUInt16LE(0, 30); ch.writeUInt16LE(0, 32);
+    ch.writeUInt16LE(0, 34); ch.writeUInt16LE(0, 36); ch.writeUInt32LE(0, 38);
+    ch.writeUInt32LE(offset, 42);
+    centrals.push(ch, name);
+    offset += 30 + name.length + comp.length;
+  }
+  const cd = Buffer.concat(centrals);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(0, 4); eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(entries.length, 8); eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cd.length, 12); eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+  return Buffer.concat([...locals, cd, eocd]);
+}
+
+
+console.log('① workshop.js：协议与参数');
+check('默认 URL 复刻 WE（appid/section/browsesort/p，不含标签）', () => {
+  const u = buildBrowseUrl({ sort: 'trend', page: 1 });
+  assert.ok(u.includes('appid=431960'));
+  assert.ok(u.includes('section=readytouseitems'));
+  assert.ok(u.includes('browsesort=trend'));
+  assert.ok(u.includes('p=1'));
+  assert.ok(!u.includes('requiredtags'));
+  assert.ok(!u.includes('actualsort'));
+});
+check('多标签是重复参数，不是逗号拼接', () => {
+  const u = buildBrowseUrl({ requiredTags: ['Scene', 'Anime'] });
+  assert.ok(u.includes('requiredtags[]=Scene') && u.includes('requiredtags[]=Anime'));
+  assert.ok(!u.includes('Scene%2CAnime'));
+});
+check('带空格标签被编码', () => {
+  const u = buildBrowseUrl({ requiredTags: ['1920 x 1080', 'Pixel art'] });
+  assert.ok(u.includes('requiredtags[]=1920%20x%201080'));
+  assert.ok(u.includes('requiredtags[]=Pixel%20art'));
+});
+check('排除标签发出；days 只对 trend 生效', () => {
+  assert.ok(buildBrowseUrl({ excludedTags: ['Mature'] }).includes('excludedtags[]=Mature'));
+  assert.ok(buildBrowseUrl({ sort: 'trend', days: 7 }).includes('days=7'));
+  assert.ok(!buildBrowseUrl({ sort: 'mostrecent', days: 7 }).includes('days='));
+});
+check('参数归一：page clamp、缺省 sort=trend', () => {
+  const p = normalizeParams({ page: 0 });
+  assert.equal(p.page, 1);
+  assert.equal(p.sort, 'trend');
+});
+check('resolveGroups：type 入口自成一组、旧平面 tags 各自成组', () => {
+  const { groups } = resolveGroups(normalizeParams({ type: 'scene', tags: ['Anime'] }));
+  assert.ok(groups.some((g) => g.length === 1 && g[0] === 'Scene'));
+  assert.ok(groups.some((g) => g.length === 1 && g[0] === 'Anime'));
+});
+check('combosOf：组间笛卡尔积 + 超上限截断标志', () => {
+  const { combos } = combosOf([['A', 'B'], ['C', 'D']]);
+  assert.equal(combos.length, 4);
+  const many = combosOf([Array.from({ length: 5 }, (_, i) => 't' + i), Array.from({ length: 5 }, (_, i) => 'u' + i)]);
+  assert.ok(many.truncated);
+  assert.equal(many.combos.length, MAX_COMBOS);
+});
+check('parseBrowseHtml：id/图/标题 + total_count（多层转义）', () => {
+  const html = '<a href="https://steamcommunity.com/sharedfiles/filedetails/?id=123"><img src="https://x/p.jpg"></a>'
+    + '<a href="https://steamcommunity.com/sharedfiles/filedetails/?id=123">Hello &amp; World</a> total_count\\":33952';
+  const r = parseBrowseHtml(html);
+  assert.equal(r.items.length, 1);
+  assert.equal(r.items[0].id, '123');
+  assert.equal(r.items[0].title, 'Hello & World');
+  assert.equal(r.total, 33952);
+});
+check('inferTypeFromTags 大小写不敏感', () => {
+  assert.equal(inferTypeFromTags(['GIF', 'Anime']), 'gif');
+  assert.equal(inferTypeFromTags(['Scene']), 'scene');
+  assert.equal(inferTypeFromTags(['X']), 'unknown');
+});
+check('sortItems 按订阅 / 收藏 / 时间降序', () => {
+  const items = [{ id: 'a', subscriptions: 1, favorited: 9, timeCreated: 2 },
+    { id: 'b', subscriptions: 5, favorited: 1, timeCreated: 1 }];
+  assert.equal(sortItems(items, 'totaluniquesubscribers')[0].id, 'b');
+  assert.equal(sortItems(items, 'totalfavorited')[0].id, 'a');
+  assert.equal(sortItems(items, 'timecreated')[0].id, 'a');
+});
+check('itemMatches：组内并集、排除命中任一、type 直接比', () => {
+  const it = { type: 'scene', tags: ['Scene', 'Anime'] };
+  assert.ok(itemMatches(it, { combos: [['Anime']], excluded: [], type: 'scene' }));
+  assert.ok(!itemMatches(it, { combos: [['Anime']], excluded: ['Anime'], type: '' }));
+  assert.ok(!itemMatches(it, { combos: [['Video']], excluded: [], type: '' }));
+  // 空组合恒匹配
+  assert.ok(itemMatches(it, { combos: [[]], excluded: [], type: '' }));
+});
+check('createWorkshopService 暴露 search / detail（纯工厂）', () => {
+  const svc = createWorkshopService({ fetchImpl: async () => ({ ok: false, status: 500 }) });
+  assert.equal(typeof svc.search, 'function');
+  assert.equal(typeof svc.detail, 'function');
+});
+check('常量：APP_ID / PAGE_SIZE / 类型映射', () => {
+  assert.equal(APP_ID, '431960');
+  assert.equal(PAGE_SIZE, 30);
+  assert.equal(TYPE_TAG.scene, 'Scene');
+  assert.ok(MAX_UNION_PAGE >= 1);
+});
+
+console.log('② depotdl.js：平台发现与安装辅助');
+check('平台/架构 → asset 名覆盖上游全部 7 个平台构建、其余返回 null', () => {
+  // 与 SteamRE/DepotDownloader 3.4.0 Release 的资产清单逐条对齐（framework 版不算平台）：
+  //   linux-arm / linux-arm64 / linux-x64 · macos-arm64 / macos-x64 · windows-arm64 / windows-x64
+  assert.equal(platformAsset('linux', 'arm'), 'linux-arm');
+  assert.equal(platformAsset('linux', 'arm64'), 'linux-arm64');
+  assert.equal(platformAsset('linux', 'x64'), 'linux-x64');
+  assert.equal(platformAsset('darwin', 'arm64'), 'macos-arm64');
+  assert.equal(platformAsset('darwin', 'x64'), 'macos-x64');
+  assert.equal(platformAsset('win32', 'arm64'), 'windows-arm64');
+  assert.equal(platformAsset('win32', 'x64'), 'windows-x64');
+  // 上游没有的构建 / 未知平台一律 null（前端据此隐藏安装入口）
+  assert.equal(platformAsset('darwin', 'arm'), null);       // macOS 无 32 位 arm
+  assert.equal(platformAsset('win32', 'arm'), null);        // Windows 无 windows-arm
+  assert.equal(platformAsset('linux', 'ia32'), null);       // 无 32 位 x86
+  assert.equal(platformAsset('win32', 'ia32'), null);
+  assert.equal(platformAsset('freebsd', 'x64'), null);
+  assert.equal(platformAsset('aix', 'ppc64'), null);
+});
+check('下载源：direct 直连 / auto 自动替换可用加速前缀', async () => {
+  // direct：严格直连
+  const d = await resolveDownloadUrl('linux-x64', 'direct', async () => ({ status: 200 }));
+  assert.equal(d.source, 'direct');
+  assert.ok(d.url.startsWith('https://github.com/SteamRE/DepotDownloader/releases/download/'));
+  // auto：直连 500 → 探到某个加速前缀 206 即采用
+  const seen = [];
+  const fake = async (url) => {
+    seen.push(url);
+    if (url.startsWith('https://github.com/')) return { status: 500 };
+    if (url.includes('ghfast.top')) return { status: 206 };
+    return { status: 500 };
+  };
+  const a = await resolveDownloadUrl('linux-x64', 'auto', fake);
+  assert.equal(a.source, 'https://ghfast.top/');
+  assert.ok(a.url.includes('ghfast.top'));
+  // withPrefix 拼接
+  assert.equal(withPrefix('https://ghfast.top/', 'https://github.com/a/b.zip'), 'https://ghfast.top/github.com/a/b.zip');
+  assert.ok(GH_PROXY_PREFIXES.length >= 3);
+});
+check('下载 URL / 可执行名 / 目录', () => {
+  assert.ok(downloadUrl('macos-arm64').includes(`DepotDownloader_${DEPOTDL_VERSION}/DepotDownloader-macos-arm64.zip`));
+  assert.equal(binFileName('win32'), 'DepotDownloader.exe');
+  assert.equal(binFileName('linux'), 'DepotDownloader');
+  assert.ok(installDir().includes('depotdownloader'));
+  assert.ok(managedBinPath('linux').endsWith('DepotDownloader'));
+  assert.ok(homeDir().includes('depotdl-home'));
+});
+check('whichOnPath 命中 / 未命中', () => {
+  assert.equal(whichOnPath('DepotDownloader', 'linux', () => ({ status: 0, stdout: '/usr/bin/DepotDownloader\n' })), '/usr/bin/DepotDownloader');
+  assert.equal(whichOnPath('DepotDownloader', 'linux', () => ({ status: 1, stdout: '' })), null);
+});
+check('detectDepotDownloader 探测顺序（managed 先于 PATH）', () => {
+  const managed = detectDepotDownloader({ platform: 'linux', pathExists: (p) => p.includes('depotdownloader'), runCmd: () => ({ status: 1, stdout: '' }) });
+  assert.ok(managed.installed && managed.source === 'managed');
+  const viaPath = detectDepotDownloader({ platform: 'linux', pathExists: () => false, runCmd: () => ({ status: 0, stdout: '/x\n' }) });
+  assert.ok(viaPath.installed && viaPath.source === 'path');
+  const none = detectDepotDownloader({ platform: 'linux', pathExists: () => false, runCmd: () => ({ status: 1, stdout: '' }) });
+  assert.ok(!none.installed);
+});
+check('unzipEntries 对坏包抛错', () => {
+  assert.throws(() => unzipEntries(Buffer.from('not a zip')));
+});
+check('unzipEntries 能解压超过 64 MiB 的条目（真实 DepotDownloader.exe 约 75 MB）', () => {
+  const payload = Buffer.alloc(70 * 1024 * 1024, 0x41);
+  const entries = unzipEntries(buildZip([{ name: 'DepotDownloader.exe', data: payload }]));
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].name, 'DepotDownloader.exe');
+  assert.equal(entries[0].data.length, payload.length);
+});
+check('unzipEntries 拒绝声明尺寸超过绝对上限的条目（信息里带条目名）', () => {
+  const zip = buildZip([{ name: 'huge.bin', data: Buffer.alloc(1024), declaredSize: 300 * 1024 * 1024 }]);
+  assert.throws(() => unzipEntries(zip), /huge\.bin/);
+});
+check('TLS 中间人 ⇒ 文案点名 NODE_EXTRA_CA_CERTS（不再只回 fetch failed）', () => {
+  const e = new TypeError('fetch failed');
+  e.cause = { code: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' };
+  const msg = describeFetchError(e);
+  assert.ok(/TLS/.test(msg) && /NODE_EXTRA_CA_CERTS/.test(msg), msg);
+});
+check('无 cause 的失败回落原 message（不吞普通错误）', () => {
+  assert.ok(describeFetchError(new Error('boom')).includes('boom'));
+});
+check('超时（AbortError）文案点名加速器/代理，而不是只回一句英文', () => {
+  const e = new Error('The operation was aborted due to timeout');
+  e.name = 'AbortError';
+  assert.ok(/超时/.test(describeFetchError(e)), describeFetchError(e));
+});
+check('系统 CA 适配器幂等，且把系统根证书并入默认 CA（Watt Toolkit 类加速器）', () => {
+  const before = getCACertificates('default');
+  const first = ensureSystemCA();
+  assert.equal(typeof first, 'boolean');
+  assert.equal(ensureSystemCA(), first);
+  assert.ok(getCACertificates('default').length >= before.length);
+});
+check('常量与状态：许可 GPL-2.0 / 来源 / 体积', () => {
+  assert.equal(LICENSE, 'GPL-2.0');
+  assert.ok(SOURCE.includes('SteamRE/DepotDownloader'));
+  assert.ok(EXPECTED_DOWNLOAD_BYTES > 0);
+  assert.equal(typeof detectCached, 'function');
+  assert.equal(typeof invalidateDetectCache, 'function');
+  assert.equal(typeof toolStatus, 'function');
+  assert.equal(typeof probeVersion, 'function');
+  assert.equal(typeof installDepotDownloader, 'function');
+});
+
+console.log('③ download-manager.js：凭据与任务');
+await checkAsync('凭据存取/清除（临时数据目录，0600）', async () => {
+  process.env.DSH_WE_DATA_DIR = mkdtempSync(join(tmpdir(), 'we-ws-'));
+  clearCredentials();
+  assert.equal((await credentialsStatus()).configured, false);
+  writeCredentials('user', 'pass');
+  const st = await credentialsStatus();
+  assert.ok(st.configured);
+  assert.equal(st.username, 'user');
+  assert.equal(st.password, undefined); // 永不回传密码
+  const round = readCredentials();
+  assert.ok(round && round.username === 'user');
+  // 密码不明文落盘：DPAPI 可用 ⇒ 能解回；不可用（受限环境）⇒ 已 fail-closed 丢弃为空。
+  assert.ok(round.password === 'pass' || round.password === '', '密码状态异常');
+  const raw = JSON.parse(readFileSync(credentialsPath(), 'utf8'));
+  assert.notEqual(raw.password, 'pass', '凭据文件里出现了明文密码');
+  if (raw.passwordEnc) assert.equal(round.password, 'pass', '密文解不回明文');
+  assert.ok(credentialsPath().includes('workshop-credentials.json'));
+  clearCredentials();
+  assert.equal((await credentialsStatus()).configured, false);
+});
+check('缺工具时入队任务直接失败（tool-missing）', async () => {
+  process.env.DSH_WE_DATA_DIR = mkdtempSync(join(tmpdir(), 'we-ws-'));
+  const dm = createDownloadManager({ detectBin: () => null });
+  const id = dm.enqueue('123', 'Test');
+  await new Promise((r) => { setTimeout(r, 30); });
+  const t = dm.list().find((x) => x.id === id);
+  assert.equal(t.status, 'failed');
+  assert.equal(t.errorCode, 'tool-missing');
+  dm.dispose();
+});
+check('安全：enqueue 拒绝非纯数字 itemId（路径穿越 / 参数注入）', () => {
+  process.env.DSH_WE_DATA_DIR = mkdtempSync(join(tmpdir(), 'we-ws-'));
+  const dm = createDownloadManager({ detectBin: () => null });
+  for (const bad of ['../../etc/cron.d/x', '..', '12a', '-dir', '123/../../x', '', '1; rm -rf /']) {
+    assert.throws(() => dm.enqueue(bad, 'x'), /无效的 itemId/, 'should reject ' + JSON.stringify(bad));
+  }
+  // 合法纯数字 id 可入队（不抛）
+  assert.doesNotThrow(() => dm.enqueue('1234567890', 'ok'));
+  dm.dispose();
+});
+check('常量与辅助：APP_ID / copyRecursive 存在 / WORKSHOP_MAX_BYTES', () => {
+  assert.equal(DM_APP_ID, '431960');
+  assert.equal(typeof copyRecursive, 'function');
+  assert.ok(WORKSHOP_MAX_BYTES > 0);
+});
+
+console.log('④ 供应链与凭据：sha256 钉死、密码不进 argv、Windows ACL');
+check('ASSET_SHA256 覆盖全部七种平台资产，且是 64 位小写 hex', () => {
+  const combos = [['win32', 'x64'], ['win32', 'arm64'], ['linux', 'x64'], ['linux', 'arm'], ['linux', 'arm64'], ['darwin', 'x64'], ['darwin', 'arm64']];
+  const assets = combos.map((c) => platformAsset(c[0], c[1]));
+  assert.equal(assets.filter(Boolean).length, 7);
+  for (const asset of assets) {
+    assert.ok(ASSET_SHA256[asset], '缺 ' + asset);
+    assert.ok(/^[0-9a-f]{64}$/.test(ASSET_SHA256[asset]), asset + ' 哈希形态不对');
+  }
+});
+check('sha256Hex 与标准测试向量一致（abc）', () => {
+  assert.equal(sha256Hex(Buffer.from('abc')), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+});
+check('assertAssetDigest：哈希不符拒装、未登记也拒装', () => {
+  assert.throws(() => assertAssetDigest('windows-x64', Buffer.from('not-a-zip')), /校验失败/);
+  assert.throws(() => assertAssetDigest('no-such-asset', Buffer.from('x')), /没有登记/);
+});
+check('密码不进 argv，Windows 凭据文件用 icacls 收紧，且只喂一次密码', () => {
+const dm = dmAllSrc();
+  assert.ok(!dm.includes("'-password'"), '仍把密码放进了命令行');
+  assert.ok(dm.includes('icacls'), 'Windows 凭据文件没有收紧 ACL');
+  assert.ok(dm.includes('_pwSent'), '没有「只喂一次密码」的保护');
+});
+// 回归：PR #437 曾在 persistCredentials 里对**整个插件数据目录**调 lockDownDir()
+// （icacls /inheritance:r /grant:r <user>:F，且没带 (OI)(CI)）。它会清掉 uploads /
+// depotdownloader / cache … 的继承权限，宿主随后自己都读不了 → 库存清空、工具「未安装」。
+// 判据要能抓住"对整个数据目录收紧"这个具体错误，而不只是"函数还在"。
+check('保存凭据不收紧整个数据目录的 ACL（子目录仍可读）', () => {
+  if (process.platform !== 'win32') { console.log('  (跳过：仅 Windows 走 icacls)'); return; }
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-cred-acl-'));
+  const prev = process.env.DSH_WE_DATA_DIR;
+  process.env.DSH_WE_DATA_DIR = dir;
+  try {
+    const child = join(dir, 'uploads');
+    mkdirSync(child, { recursive: true });
+    writeFileSync(join(child, 'probe.txt'), 'x');
+    writeCredentials('alice', 'secret', () => {});
+    assert.doesNotThrow(() => readdirSync(child),
+      '保存凭据后 uploads 子目录不可读（ACL 被收紧到了父目录）');
+    assert.ok(existsSync(join(child, 'probe.txt')), '保存凭据把 uploads 子目录内容弄丢了');
+  } finally {
+    if (prev === undefined) delete process.env.DSH_WE_DATA_DIR; else process.env.DSH_WE_DATA_DIR = prev;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+check('lockDownDir 只用于专用私有目录，授权带 (OI)(CI)', () => {
+  const dm = dmAllSrc();
+  const from = dm.indexOf('function persistCredentials(');
+  const to = dm.indexOf('function writeCredentials(');
+  assert.ok(from > 0 && to > from, '找不到 persistCredentials（判据不得空转）');
+  // 只认**调用形态**（行首 `lockDownDir(`）：注释里出现这四个字母不算违规。
+  const callsLockDown = (body) => /\n\s*lockDownDir\(/.test(body);
+  assert.ok(!callsLockDown(dm.slice(from, to)),
+    'persistCredentials 仍在收紧整个数据目录的 ACL');
+  // 负对照：同一个判据对 PR #437 的坏形态必须判红（否则这条判据是恒真的）。
+  assert.ok(callsLockDown('function persistCredentials(obj, logFn) {\n  lockDownDir(pluginDataDir(), logFn);\n}'),
+    '负对照：判据抓不住「对数据目录调 lockDownDir」的坏形态');
+  assert.ok(dm.includes('(OI)(CI)F'), 'lockDownDir 的授权没有继承到子项（子目录会失去权限）');
+});
+
+// ── #437 加固：三个「收紧落错对象」的入口都必须有硬拦截 ──────────────────────
+// 事故配方是「目录级 /inheritance:r + 不带 (OI)(CI) + 落在共享根」。前面三条判据只钉住了
+// 「persistCredentials 别对数据目录收紧」；下面把另外三种落错对象的方式也钉死：
+//   ① 链接 / junction 目标（icacls / chmod 默认跟随链接）；
+//   ② 文件级收紧落到目录上（就是 #437 的配方）；
+//   ③ 将来新增的 lockDownDir 调用点（白名单：只允许 homeDir()）。
+check('lockDownDir 调用点白名单：只允许 homeDir()（负对照：数据目录判红）', () => {
+  const dm = dmAllSrc();
+  const callsOf = (src) => [...src.matchAll(/\n\s*lockDownDir\(\s*([^,]+),/g)].map((m) => m[1].trim());
+  // 允许 homeDir() 字面量与它的局部别名（const home = homeDir()）——别名本身也要有据可查。
+  const aliasesOf = (src) => new Set([...src.matchAll(/const\s+(\w+)\s*=\s*homeDir\(\);/g)].map((m) => m[1]));
+  const offenders = (src) => {
+    const aliases = aliasesOf(src);
+    return callsOf(src).filter((a) => !/^homeDir\(\)$/.test(a) && !aliases.has(a));
+  };
+  const calls = callsOf(dm);
+  assert.ok(calls.length >= 1, '判据空转：源码里没找到 lockDownDir 调用');
+  assert.ok(aliasesOf(dm).size >= 1, '找不到 homeDir() 的局部绑定（判据不得空转）');
+  assert.deepEqual(offenders(dm), [], '存在非 homeDir() 的 lockDownDir 调用：' + JSON.stringify(calls));
+  // 负对照：PR #437 的坏形态（直接传数据目录）必须被同一条判据判红。
+  assert.deepEqual(offenders('function f() {\n  lockDownDir(pluginDataDir(), log);\n}'), ['pluginDataDir()'],
+    '负对照没有生效');
+  // 负对照 2：把局部别名指向数据目录也必须判红（别名不能成为后门）。
+  assert.deepEqual(offenders('function f() { const home = pluginDataDir();\n  lockDownDir(home, log);\n}'), ['home'],
+    '负对照没有生效：别名被换成数据目录也判不出来');
+  // 负对照：PR #437 的坏形态必须被同一条判据判红。
+  const bad = callsOf('function f() {\n  lockDownDir(pluginDataDir(), log);\n}');
+  assert.deepEqual(bad, ['pluginDataDir()'], '负对照没有生效');
+  assert.deepEqual(bad.filter((a) => !/^homeDir\(\)$/.test(a)), ['pluginDataDir()'], '负对照没有生效');
+});
+
+check('文件级收紧拒绝非普通文件；自愈 /grant 同样只认普通文件（含负对照）', () => {
+  const dm = dmAllSrc();
+  const from = dm.indexOf('function hardenCredentialFile(');
+  const to = dm.indexOf('function lockDownDir(');
+  assert.ok(from > 0 && to > from, '找不到 hardenCredentialFile（判据不得空转）');
+  const body = dm.slice(from, to);
+  assert.ok(/isRegularFile\(file\)/.test(body), 'hardenCredentialFile 没有「必须是普通文件」的前置判据');
+  assert.ok(/isRegularFile\(credentialsPath\(\)\)/.test(dm), '自愈 /grant:r 路径没有普通文件判据');
+  assert.ok(/isReparseTarget\(dir\)/.test(dm), 'lockDownDir 没有链接 / junction 拦截');
+  // 负对照：把判据删掉的形态必须判红（正则本身不恒真）。
+  assert.ok(!/isRegularFile\(file\)/.test('function hardenCredentialFile(file, logFn) { const sid = currentSid(); }'),
+    '负对照没有生效：判据在删掉守护的形态上仍然是绿的');
+});
+
+check('链接 / junction 目标不被收紧（真机行为：ACL 与权限位逐字不变）', () => {
+  assert.equal(typeof __aclTestSeam?.lockDownDir, 'function', '没有拿到 ACL 测试出口');
+  const base = mkdtempSync(join(tmpdir(), 'dsh-acl-link-'));
+  const target = join(base, 'target');
+  const link = join(base, 'depotdl-home');
+  mkdirSync(target, { recursive: true });
+  writeFileSync(join(target, 'keep.txt'), 'x');
+  try {
+    try { symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir'); }
+    catch { console.log('  (跳过：本机无法创建 junction / 符号链接)'); return; }
+    if (process.platform !== 'win32') chmodSync(target, 0o755);
+    // ACL 快照：POSIX 读权限位；Windows 读 icacls。拿不到（受限环境 spawn 被拒）按环境跳过，
+    // 但「拒绝日志 + 目标内容还在」始终断言 —— 它们才是拦截本身。
+    const snapshot = () => {
+      if (process.platform !== 'win32') return statSync(target).mode & 0o777;
+      try { return execFileSync('icacls', [target], { encoding: 'utf8' }); } catch { return null; }
+    };
+    const before = snapshot();
+    const logs = [];
+    __aclTestSeam.lockDownDir(link, (m) => logs.push(String(m)));
+    assert.ok(logs.some((m) => /链接|junction/.test(m)), '没有拒绝链接目标（日志里也没有说明）');
+    const after = snapshot();
+    if (before !== null && after !== null) assert.deepEqual(after, before, '链接目标被改动了（ACL / 权限位变了）');
+    else console.log('  (本机拿不到 ACL 快照，跳过逐字比对：拦截日志已断言)');
+    assert.ok(existsSync(join(target, 'keep.txt')), '目标目录内容被动了');
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+check('文件级收紧拒绝目录（真机行为：目录 ACL 不变）', () => {
+  assert.equal(typeof __aclTestSeam?.hardenCredentialFile, 'function', '没有拿到 ACL 测试出口');
+  const base = mkdtempSync(join(tmpdir(), 'dsh-acl-dir-'));
+  const dir = join(base, 'as-credential');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'keep.txt'), 'x');
+  try {
+    const snapshot = () => {
+      if (process.platform !== 'win32') return null;
+      try { return execFileSync('icacls', [dir], { encoding: 'utf8' }); } catch { return null; }
+    };
+    const before = snapshot();
+    const logs = [];
+    __aclTestSeam.hardenCredentialFile(dir, (m) => logs.push(String(m)));
+    if (process.platform === 'win32') {
+      assert.ok(logs.some((m) => /不是普通文件/.test(m)), '没有拒绝目录');
+      const after = snapshot();
+      if (before !== null && after !== null) assert.deepEqual(after, before, '目录 ACL 被改了（这就是 #437 的形态）');
+      else console.log('  (本机拿不到 ACL 快照，跳过逐字比对：拒绝日志已断言)');
+    }
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+await checkAsync('登录态如实区分「已保存」与「已验证」：保存后未验证、失败带错误、密码不外传', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-cred-'));
+  const prev = process.env.DSH_WE_DATA_DIR;
+  const prevLocal = process.env.LOCALAPPDATA;
+  process.env.DSH_WE_DATA_DIR = dir;
+  // token 检测会顺带查真实 %LOCALAPPDATA%\IsolatedStorage；测试要隔离，否则本机
+  // 已有的 Steam 登录会让「刚保存」被判成已验证。
+  process.env.LOCALAPPDATA = join(dir, 'LocalAppData');
+  try {
+    writeCredentials('alice', 'secret', () => {});
+    let s = await credentialsStatus();
+    assert.equal(s.configured, true);
+    assert.equal(s.verified, false, '刚保存不该显示已登录');
+    assert.ok(!('password' in s));
+    markAuthResult(true);
+    s = await credentialsStatus();
+    assert.equal(s.verified, true);
+    markAuthResult(false, 'Steam 账号或密码不正确');
+    s = await credentialsStatus();
+    assert.equal(s.verified, true, '一次失败不清掉上次成功时间');
+    assert.equal(s.lastError, 'Steam 账号或密码不正确');
+    const raw = JSON.parse(readFileSync(join(dir, 'workshop-credentials.json'), 'utf8'));
+    // 密码不落明文：Windows 上存 DPAPI 密文；加密不可用时直接丢弃（fail-closed）。
+    assert.notEqual(raw.password, 'secret', '密码被明文写进了凭据文件');
+    if (raw.passwordEnc) {
+      assert.equal(raw.passwordEnc.enc, 'dpapi');
+      assert.equal(readCredentials().password, 'secret', '密文解不回明文');
+    }
+    assert.ok(raw.verifiedAt > 0);
+    writeTokenCredentials('alice', () => {});
+    s = await credentialsStatus();
+    assert.equal(s.token, true, '扫码凭据应标 token');
+    assert.equal(s.password, undefined);
+  } finally {
+    if (prev === undefined) delete process.env.DSH_WE_DATA_DIR; else process.env.DSH_WE_DATA_DIR = prev;   // eslint-disable-line require-atomic-updates -- 串行排队的判据；env 无并发读写
+    if (prevLocal === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = prevLocal;   // eslint-disable-line require-atomic-updates -- 串行排队的判据；env 无并发读写
+  }
+});
+// 扫码登录只存 token、不存密码：不能再提示「下载时会再次要求输入」——那是「密码登录 + DPAPI
+// 不可用 + token 没留下」的场景。判据用**真实状态**（临时数据目录 + 伪造 LOCALAPPDATA 里的
+// account.config），不靠 mock 字段；模型层是纯函数，用 new Function 取出直测。
+await checkAsync('扫码登录（只存 token）不提示「下载会再次要求输入」', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'dsh-cred-token-'));
+  const prevData = process.env.DSH_WE_DATA_DIR;
+  const prevLocal = process.env.LOCALAPPDATA;
+  const modelSrc = readFileSync(new URL('../src/picker/workshop-model.js', import.meta.url), 'utf8');
+  const { needsPasswordHint } = new Function('weT', modelSrc + '\nreturn { needsPasswordHint };')((s) => s);
+  try {
+    // tokenRoots 在两个平台上都包含 home（\<数据目录\>/depotdl-home）；Windows 额外扫
+  // %LOCALAPPDATA%\IsolatedStorage。夹具因此把 account.config 放进 home（两平台都成立），
+  // 并在 Windows 上把 LOCALAPPDATA 指到空目录，避免读到本机真实的 Steam token。
+  if (process.platform === 'win32') process.env.LOCALAPPDATA = join(base, 'local-empty');
+  // ① 有 token 文件：passwordSaved=false 是正常的，下载免密 ⇒ 不提示
+  const dataA = join(base, 'data-a');
+  const homeA = join(dataA, 'depotdl-home');
+  mkdirSync(homeA, { recursive: true });
+  writeFileSync(join(homeA, 'account.config'), '{}');
+  process.env.DSH_WE_DATA_DIR = dataA;
+  writeTokenCredentials('alice', () => {});
+  const a = await credentialsStatus();
+  assert.equal(a.passwordSaved, false, '扫码凭据本来就不存密码');
+  assert.equal(a.tokenFile, true, '宿主没把 home 里真实存在的 account.config 报出来');
+  assert.equal(needsPasswordHint(a), false, '有 token 仍会提示「下载时会再次要求输入」');
+
+  // ② 没有 token 文件（换一个数据目录绕开 3s 的 token 存在性缓存）：才该提示
+  process.env.DSH_WE_DATA_DIR = join(base, 'data-b');   // eslint-disable-line require-atomic-updates -- 串行排队的判据；env 无并发读写
+  writeTokenCredentials('alice', () => {});
+  const b = await credentialsStatus();
+  assert.equal(b.tokenFile, false, '没有 token 文件却报 true');
+  assert.equal(needsPasswordHint(b), true, '既没密码也没 token，却不提示');
+    // 旧宿主（无 tokenFile 字段）的兼容：按 hasToken 回落，避免刷新后仍显示矛盾提示。
+    assert.equal(needsPasswordHint({ configured: true, passwordSaved: false, hasToken: true }), false,
+      '旧宿主 hasToken=true 仍提示');
+    assert.equal(needsPasswordHint({ configured: true, passwordSaved: false, hasToken: false }), true,
+      '旧宿主 hasToken=false 却不提示');
+  } finally {
+    if (prevData === undefined) delete process.env.DSH_WE_DATA_DIR; else process.env.DSH_WE_DATA_DIR = prevData;   // eslint-disable-line require-atomic-updates -- 串行排队的判据；env 无并发读写
+    if (prevLocal === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = prevLocal;   // eslint-disable-line require-atomic-updates -- 串行排队的判据；env 无并发读写
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+check('DD 认证失败/成功都会回写登录态，UI 有「未验证」文案', () => {
+  const dm = dmAllSrc();
+  assert.ok(dm.includes('Failed to authenticate'), '没有识别认证失败');
+  assert.ok(dm.includes('markAuthResult(true)'), '成功时没有回写已验证');
+  const view = readFileSync(new URL('../src/picker/workshop-view.js', import.meta.url), 'utf8');
+  assert.ok(view.includes('账号已保存·未验证'));
+  assert.ok(view.includes('上次登录失败'));
+});
+check('等 Steam Guard 时不再按「CDN 卡死」超时', () => {
+  const dm = dmAllSrc();
+  assert.ok(dm.includes('GUARD_WAIT_MS'));
+  assert.ok(dm.includes("fail(t, 'guard-timeout'"));
+  assert.ok(dm.includes('t._guardSince'), '没有记录 guard 起始时间');
+});
+check('登录失败分型：密码错 vs 保存登录态失败（不再一律说成密码错）', () => {
+  const dm = dmAllSrc();
+  assert.ok(dm.includes('Failed to authenticate with Steam: '), '没抓 DD 的原始认证错误文本');
+  assert.ok(dm.includes('IsolatedStorage'), '没有区分「保存登录态失败」');
+  assert.ok(dm.includes('workshop-dd-debug.log'), '没有留 DD 输出诊断日志');
+  assert.ok(dm.includes('_authError'), '没有把识别结果带进失败文案');
+  assert.ok(dm.includes('AccountLoginDeniedThrottle'), '没有区分 Steam 登录限流');
+  assert.ok(dm.includes('RateLimitExceeded'), '没有区分 RateLimitExceeded');
+  assert.ok(dm.includes('FileNotFound'), '没有区分二维码过期');
+  assert.ok(dm.includes("'-remember-password'"), '登录成功后不会保存 token');
+  assert.ok(dm.includes('code === 0 && !crashed'), '下载失败时也会被当成成功（进度跳到 100）');
+  assert.ok(dm.includes("o.username === 'steam-user'"), '没有忽略旧版写入的占位账号名');
+  assert.ok(dm.includes('function lockDownDir'), '没有收紧数据目录权限');
+  assert.ok(dm.includes('0o700'), '非 Windows 目录没有设 0700');
+  assert.ok(dm.includes('passwordSaved'), '没有暴露「本机是否保存密码」');
+  assert.ok(dm.includes("'secret-tool'"), 'Linux 没有接 Secret Service');
+  assert.ok(dm.includes("'add-generic-password'"), 'macOS 没有接 Keychain');
+  assert.ok(dm.includes('function forgetSecret'), '清除凭据时没有清理 keychain/keyring 条目');
+  assert.ok(dm.includes('DSH_WE_PASSWORD_POLICY'), '没有可配置的密码保存策略');
+  assert.ok(dm.includes("'memory-only'"), '缺少 memory-only 策略');
+  assert.ok(dm.includes('_sessionPassword'), 'memory-only 没有会话内缓存');
+});
+
+check('扫码会话：过期会自愈，刷新不会复用陈旧的 pending 会话', () => {
+  const dm = dmAllSrc();
+  assert.ok(dm.includes('DSH_WE_QR_TTL_MS'), '有效期不可调（自检/排障需要）');
+  assert.ok(dm.includes('QR_TTL_MS'), '没有按时间兜底过期');
+  assert.ok(dm.includes('Failed to poll status with result FileNotFound'), '没把 DD 的二维码失效当作过期');
+  assert.ok(dm.includes('RateLimitExceeded'), '扫码限流没有单独文案');
+  assert.ok(/startedAt || 0\) < QR_TTL_MS/.test(dm), 'qrLoginStart 仍会复用陈旧 pending');
+});
+
+check('扫码二维码：取最后一张、保留 quiet zone（否则手机扫不出来）', () => {
+  const quiet = '  '.repeat(30);
+  const rows = (seed) => [quiet, ...Array.from({ length: 12 }, (_, i) => '██' + ((seed + i) % 2 ? '██' : '  ').repeat(19) + '  '), quiet];
+  const q1 = rows(0).join('\n');
+  const q2 = rows(1).join('\n');
+  const buf = 'Use the Steam Mobile App to sign in with this QR code:\n' + q1
+    + '\nThe QR code has changed:\nUse the Steam Mobile App to sign in with this QR code:\n' + q2 + '\n';
+  const got = extractQrBlock(buf);
+  assert.ok(got, '没截到二维码');
+  assert.equal(got.join('\n'), q2, '换码后仍返回旧码');
+  assert.ok(/^ +$/.test(got[0]), '丢了顶部 quiet zone');
+  assert.ok(/^ +$/.test(got[got.length - 1]), '丢了底部 quiet zone');
+});
+check('扫码会话：DD 换码后重新计时，不会按上一张的预算判过期', () => {
+  const dm = dmAllSrc();
+  assert.ok(dm.includes('_qrArmExpiry'), '换码后没有重新计时');
+});
+
+check('扫码二维码：GBK 控制台（█ = A1F6）也能还原成方块，不再全是 U+FFFD', () => {
+  const quiet = Buffer.from(' '.repeat(60));
+  const row = Buffer.concat([Buffer.from('  '), Buffer.from('██'.repeat(20)), Buffer.from('  ')]);
+  const gbkRow = Buffer.concat([Buffer.from([0xA8, 0x80, 0xA8, 0x80]), row]); // GBK 的 █
+  const parts = [Buffer.from('Use the Steam Mobile App to sign in with this QR code:\n'), quiet, Buffer.from('\n')];
+  for (let i = 0; i < 12; i++) parts.push(gbkRow, Buffer.from('\n'));
+  parts.push(quiet, Buffer.from('\n'));
+  const raw = Buffer.concat(parts);
+  const decoded = normalizeQrText(raw);
+  assert.ok(decoded.indexOf('█') !== -1, 'GBK 方块没有还原');
+  assert.ok(decoded.indexOf('\uFFFD') === -1, '仍有替换字符');
+  const got = extractQrBlock(decoded);
+  assert.ok(got && got.length >= 12, 'GBK 输出的二维码没截到');
+});
+
+check('扫码二维码：OEM 代码页（CP437，█ = 0xDB）也能还原', () => {
+  const dark = Buffer.alloc(40, 0xDB); // 20 个模块 × 2 字节
+  const row = Buffer.concat([Buffer.from('  '), dark, Buffer.from('  '), Buffer.from('\n')]);
+  const raw = Buffer.concat([
+    Buffer.from('Use the Steam Mobile App to sign in with this QR code:\n'),
+    Buffer.from(' '.repeat(40) + '\n'),
+    ...Array.from({ length: 12 }, () => row),
+    Buffer.from(' '.repeat(40) + '\n'),
+  ]);
+  const text = normalizeQrText(raw);
+  assert.ok(text.indexOf('█') !== -1, 'CP437 方块没有还原');
+  const got = extractQrBlock(text);
+  assert.ok(got && got.length >= 12, 'CP437 输出的二维码没截到');
+});
+
+check('扫码兜底：终端窗口扫码链路存在（宿主动作 + 路由 + 面板按钮）', () => {
+  const dm = dmAllSrc();
+  assert.ok(dm.includes('function qrConsoleStart()'), '缺少 qrConsoleStart');
+  assert.ok(dm.includes("'-manifest-only'"), '终端扫码没有 -manifest-only');
+  assert.ok(dm.includes('qr-console-runner.cjs'), '终端扫码没有走带日志的引导器');
+  assert.ok(dm.includes('run-qr.cmd'), '没有生成控制台启动脚本（窗口不会弹出）');
+  assert.ok(dm.includes("'/wait'"), '启动脚本没有等 DD 结束（拿不到退出码）');
+  assert.ok(dm.includes('exit-code.txt'), '没有把 DD 退出码写进文件（start 的退出码不可靠）');
+  assert.ok(dm.includes("'exit', ''].join"), '控制台窗口不会自动关闭');
+  assert.ok(dm.includes('readConsoleUsername(readFileSync(logPath))'), '成功后没有提前收工（要等手动关窗）');
+  assert.ok(dm.includes('ELECTRON_RUN_AS_NODE'), '引导器没有以 Node 方式启动');
+  assert.ok(dm.includes('readConsoleUsername'), '没有从 DD 输出里解析账号名');
+  const runner = readFileSync(new URL('../lib/qr-console-runner.cjs', import.meta.url), 'utf8');
+  assert.ok(runner.includes('process.stdout.write'), '引导器没有把字节转发到控制台');
+  assert.ok(runner.includes('fs.writeSync(log'), '引导器没有写日志');
+  assert.ok(dm.includes('state._exit !== 0'), '退出码非 0 没有报错');
+  assert.ok(dm.includes('function tokenRoots(home)'), '没有把真实 IsolatedStorage 计入 token 检测');
+  assert.ok(dm.includes('qrLoginStart, qrLoginStatus, qrLoginCancel, qrConsoleStart'), 'qrConsoleStart 未导出');
+  const routes = readFileSync(new URL('../lib/routes/workshop.js', import.meta.url), 'utf8');
+  assert.ok(routes.includes("/login/qr/console"), '缺少 /login/qr/console 路由');
+  const view = readFileSync(new URL('../src/picker/workshop-view.js', import.meta.url), 'utf8');
+  assert.ok(view.includes('onQrConsole'), '面板没有接 onQrConsole');
+  const h = readFileSync(new URL('../src/client/handlers/workshop-handlers.js', import.meta.url), 'utf8');
+  assert.ok(h.includes('function onWorkshopQrConsole'), '缺少 onWorkshopQrConsole 处理器');
+});
+
+// ── ⑤ /workshop/preview 封面代理的三条边界 ────────────────────────────────
+// 这个端点此前零守卫覆盖。旧实现有三处可被利用的面：
+//   ① 无超时 ⇒ 上游挂住时永久占 socket；
+//   ② 8 MiB 上限在 `await resp.arrayBuffer()` **之后**才判 ⇒ chunked 响应先把堆撑爆；
+//   ③ 主机白名单只看后缀 `steamusercontent.com`，DNS 可把该域名解析到 127.0.0.1
+//      （DNS rebinding）⇒ 宿主回吐本机响应字节。
+//
+// ⚠️ 为什么用**行为**判据而不是只读源码字符串：变异实测证明，字符串判据咬不住
+//    「字面量还在、但执行路径被改掉」的变异 —— 把 `resp.body` 换成 null（逼主路径
+//    回落 arrayBuffer）或把 signal 从 init 里删掉，源码里 `body.getReader()` 与
+//    `AbortSignal.timeout(` 两个字面量都还在，字符串判据照样绿。
+{
+  const routesSrc = readFileSync(new URL('../lib/routes/workshop.js', import.meta.url), 'utf8');
+  const code = stripComments(routesSrc);
+
+  check('/preview 代理：调用的拒绝被接住（不产生 unhandled rejection）', () => {
+    assert.ok(/proxyImage\(target, res\)\.catch\(/.test(code), '调用点没有 catch');
+  });
+  check('isPreviewPrivateHost 行为：私网/环回全判真，公网与普通域名判假', () => {
+    for (const bad of ['127.0.0.1', '10.1.2.3', '0.0.0.0', '192.168.1.1', '169.254.169.254',
+      '172.16.0.1', '172.31.255.255', '100.64.0.1', '::1', '::', 'fd00::1', 'fe80::1',
+      '::ffff:127.0.0.1', '::127.0.0.1']) {
+      assert.equal(isPreviewPrivateHost(bad), true, '应为私网：' + bad);
+    }
+    for (const ok of ['8.8.8.8', '1.1.1.1', '172.15.0.1', '172.32.0.1', '100.63.255.255',
+      '2001:4860:4860::8888', 'images.steamusercontent.com', 'steamusercontent.com']) {
+      assert.equal(isPreviewPrivateHost(ok), false, '不应判私网：' + ok);
+    }
+    assert.equal(isPreviewPrivateHost(''), true, '空主机名应判真（拒绝）');
+  });
+}
+
+// 异步那一项单独收尾（check 是同步的，async fn 会返回 Promise ⇒ 手动跑一遍）
+(async () => {
+  // ── /preview 代理的三条边界（**行为**判据，注入 fetch / lookup）──────────────
+  // 最小应答夹具：记状态码、头与 body。
+  const mkPreviewRes = () => {
+    const out = { statusCode: 200, headers: {}, body: '', ended: false };
+    out.setHeader = (k, v) => { out.headers[k.toLowerCase()] = v; };
+    out.end = (text) => { out.body = text == null ? '' : String(text); out.ended = true; };
+    return out;
+  };
+  const publicLookup = async () => [{ address: '104.18.0.1', family: 4 }];
+  const TARGET = new URL('https://images.steamusercontent.com/ugc/1/2.jpg');
+  /** 造一个带流式 body 的假 Response（chunked：不给 content-length）。 */
+  const streamingResp = (chunks, { status = 200, headers = {} } = {}) => {
+    const out = {
+      cancels: 0,
+      ok: status >= 200 && status < 300,
+      status,
+      headers: { get: (k) => (k.toLowerCase() in headers ? headers[k.toLowerCase()] : null) },
+      body: null,
+      // 旧实现走的那条路：只要它被调用就说明主路径回落了（判据据此判红）。
+      async arrayBuffer() { throw new Error('arrayBuffer 被调用了 —— 主路径没有走流式计闸'); },
+    };
+    out.body = {
+      getReader() {
+        let i = 0;
+        let cancelled = false;
+        return {
+          async read() {
+            if (cancelled || i >= chunks.length) return { done: true, value: undefined };
+            const value = chunks[i]; i += 1;
+            return { done: false, value };
+          },
+          async cancel() { cancelled = true; out.cancels += 1; },
+        };
+      },
+    };
+    return out;
+  };
+
+  try {
+    // ① 超时：注入的 fetch 必须收到一个 signal。
+    let seenInit = null;
+    const res1 = mkPreviewRes();
+    await proxyImage(TARGET, res1, {
+      lookupImpl: publicLookup,
+      fetchImpl: async (_u, init) => { seenInit = init; return streamingResp([new Uint8Array([1, 2, 3])]); },
+    });
+    assert.ok(seenInit && seenInit.signal, 'fetch 没有收到 signal（无整体超时）');
+    assert.equal(seenInit.redirect, 'manual', '丢了 redirect: manual');
+    assert.equal(res1.body, '', '正常小响应没有原样回吐');
+    console.log('  ✓ /preview：fetch 收到超时 signal，且不跟随重定向');
+  } catch (e) { console.log('  ✗ /preview 超时判据 — ' + (e && e.message)); failed += 1; }
+
+  try {
+    // ② 流式计闸：超限必须**边读边拒**，且不许回落 arrayBuffer。
+    const big = 9 * 1024 * 1024;   // > 8 MiB
+    const chunk = new Uint8Array(1024 * 1024);
+    const chunks = Array.from({ length: Math.ceil(big / chunk.length) }, () => chunk);
+    let reads = 0;
+    const resp = streamingResp(chunks);
+    const origGetReader = resp.body.getReader.bind(resp.body);
+    resp.body.getReader = () => {
+      const r = origGetReader();
+      const origRead = r.read.bind(r);
+      r.read = async () => { reads += 1; return origRead(); };
+      return r;
+    };
+    const res2 = mkPreviewRes();
+    await proxyImage(TARGET, res2, { lookupImpl: publicLookup, fetchImpl: async () => resp });
+    assert.equal(res2.statusCode, 502, '超限没有回 502');
+    assert.equal(res2.body, 'too large');
+    // 读满 8 MiB 就该停：9 次 1MiB 分片里，第 9 次读到即超限 ⇒ 远小于"读完整包"。
+    assert.ok(reads <= 9, `没有边读边拒（读了 ${reads} 个分片）`);
+    // 超限后必须 cancel 读取器：不 cancel 的话上游还在往这条连接灌字节，
+    // 宿主侧的 socket 与缓冲继续被占（"已拒"与"已停"是两件事）。
+    assert.equal(resp.cancels, 1, `超限后没有 cancel 读取器（cancels=${resp.cancels}）`);
+    console.log('  ✓ /preview：超限在流式读取中途就拒（' + reads + ' 个分片）并 cancel，未回落 arrayBuffer');
+  } catch (e) { console.log('  ✗ /preview 流式计闸判据 — ' + (e && e.message)); failed += 1; }
+
+  try {
+    // ③ 私网校验：DNS 解析到环回 ⇒ 拒绝，且**不发起** fetch。
+    let fetched = false;
+    const res3 = mkPreviewRes();
+    await proxyImage(TARGET, res3, {
+      lookupImpl: async () => [{ address: '127.0.0.1', family: 4 }],
+      fetchImpl: async () => { fetched = true; return streamingResp([]); },
+    });
+    assert.equal(res3.statusCode, 502, '私网地址没有回 502');
+    assert.equal(fetched, false, '私网地址仍然发起了 fetch（DNS rebinding 可用）');
+    console.log('  ✓ /preview：DNS 解析到环回即拒，且不发起 fetch');
+  } catch (e) { console.log('  ✗ /preview 私网校验判据 — ' + (e && e.message)); failed += 1; }
+
+  try {
+    // ③b 多个答案里只要有一个是私网就拒（rebinding 常用"混合答案"绕过单点校验）。
+    let fetched = false;
+    const res4 = mkPreviewRes();
+    await proxyImage(TARGET, res4, {
+      lookupImpl: async () => [{ address: '104.18.0.1', family: 4 }, { address: '169.254.169.254', family: 4 }],
+      fetchImpl: async () => { fetched = true; return streamingResp([]); },
+    });
+    assert.equal(res4.statusCode, 502, '混合答案里的私网项没有被拒');
+    assert.equal(fetched, false, '混合答案仍然发起了 fetch');
+    console.log('  ✓ /preview：混合 DNS 答案里任一私网即拒');
+  } catch (e) { console.log('  ✗ /preview 混合答案判据 — ' + (e && e.message)); failed += 1; }
+
+  try {
+    process.env.DSH_WE_DATA_DIR = mkdtempSync(join(tmpdir(), 'we-ws-'));
+    const dm = createDownloadManager({ detectBin: () => null });
+    const id = dm.enqueue('999', 'Async');
+    await new Promise((r) => { setTimeout(r, 40); });
+    const t = dm.list().find((x) => x.id === id);
+    assert.equal(t.status, 'failed');
+    dm.dispose();
+    console.log('  ✓ 异步：缺工具入队任务失败（tool-missing）');
+  } catch (e) {
+    console.log('  ✗ 异步任务失败判据 — ' + (e && e.message)); failed += 1;
+  }
+  try {
+    // 详情接口失败（例如经加速器时超时）⇒ 搜索降级返回浏览页条目，而不是整次失败。
+    const html = '<a href="https://steamcommunity.com/sharedfiles/filedetails/?id=123"><img src="https://x/p.jpg"></a>'
+      + '<a href="https://steamcommunity.com/sharedfiles/filedetails/?id=123">Hello &amp; World</a> total_count\\":33952';
+    let calls = 0;
+    const svc = createWorkshopService({
+      ttlMs: 1,
+      fetchImpl: async (url) => {
+        calls += 1;
+        if (String(url).includes('GetPublishedFileDetails')) {
+          const err = new Error('The operation was aborted due to timeout');
+          err.name = 'AbortError';
+          throw err;
+        }
+        return { ok: true, status: 200, text: async () => html };
+      },
+    });
+    const out = await svc.search({ sort: 'trend', page: 1 });
+    assert.equal(out.items.length, 1);
+    assert.equal(out.items[0].id, '123');
+    assert.equal(out.degraded, true);
+    assert.ok(calls >= 3, '浏览 1 次 + 详情重试 2 次，实际 ' + calls);
+    console.log('  ✓ 异步：详情接口失败时降级返回浏览页条目（degraded=true，不整次失败）');
+  } catch (e) {
+    console.log('  ✗ 详情降级判据 — ' + (e && e.message)); failed += 1;
+  }
+
+  try {
+    // 降级结果**不许**吃满 5 分钟长缓存：一次网络抖动会让整页条目退化成
+    // tags=[] / type='unknown' 并卡满 5 分钟，期间按类型/标签筛选全部漏空。
+    // 判据（行为面）：降级结果在 degradedTtlMs 之后必须重新取数；正常结果仍走长 TTL。
+    const html = '<a href="https://steamcommunity.com/sharedfiles/filedetails/?id=123"><img src="https://x/p.jpg"></a>'
+      + '<a href="https://steamcommunity.com/sharedfiles/filedetails/?id=123">Hello &amp; World</a> total_count\\":33952';
+    let browseCalls = 0;
+    const svc = createWorkshopService({
+      ttlMs: 5000,            // 正常结果的长 TTL
+      degradedTtlMs: 40,      // 降级结果的短 TTL
+      fetchImpl: async (url) => {
+        if (String(url).includes('GetPublishedFileDetails')) {
+          const err = new Error('boom'); err.name = 'AbortError'; throw err;
+        }
+        browseCalls += 1;
+        return { ok: true, status: 200, text: async () => html };
+      },
+    });
+    const a = await svc.search({ sort: 'trend', page: 1 });
+    assert.equal(a.degraded, true, '夹具应产生降级结果');
+    const afterFirst = browseCalls;
+    // 短 TTL 内：命中缓存（防同一瞬间的重复请求打爆上游）。
+    await svc.search({ sort: 'trend', page: 1 });
+    assert.equal(browseCalls, afterFirst, '短 TTL 内应当命中缓存');
+    // 短 TTL 过：必须重新取数（这正是修复点 —— 旧实现会卡满 ttlMs）。
+    await new Promise((r) => { setTimeout(r, 70); });
+    await svc.search({ sort: 'trend', page: 1 });
+    assert.ok(browseCalls > afterFirst, '降级结果过了短 TTL 仍命中长缓存（卡在 5 分钟档）');
+    console.log('  ✓ 异步：降级结果只吃短 TTL（' + browseCalls + ' 次取数），不会卡满长缓存');
+  } catch (e) {
+    console.log('  ✗ 降级缓存 TTL 判据 — ' + (e && e.message)); failed += 1;
+  }
+
+  try {
+    // 反向对照：正常（非降级）结果仍然走长 TTL —— 短 TTL 只作用于降级那一档。
+    const html = '<a href="https://steamcommunity.com/sharedfiles/filedetails/?id=123"><img src="https://x/p.jpg"></a>'
+      + '<a href="https://steamcommunity.com/sharedfiles/filedetails/?id=123">Hello &amp; World</a> total_count\\":33952';
+    let browseCalls = 0;
+    const svc = createWorkshopService({
+      ttlMs: 5000,
+      degradedTtlMs: 40,
+      fetchImpl: async (url) => {
+        if (String(url).includes('GetPublishedFileDetails')) {
+          // 详情夹具：必须带 result: 1（fetchDetails 靠它判成功）且用 .json()（不是 .text()）。
+          return { ok: true, status: 200, json: async () => ({ response: { publishedfiledetails: [
+            { result: 1, publishedfileid: '123', title: 'Hello', tags: [{ tag: 'Anime' }], preview_url: 'https://x/p.jpg' },
+          ] } }) };
+        }
+        browseCalls += 1;
+        return { ok: true, status: 200, text: async () => html };
+      },
+    });
+    const a = await svc.search({ sort: 'trend', page: 1 });
+    assert.equal(a.degraded, false, '夹具应产生正常结果');
+    const afterFirst = browseCalls;
+    await new Promise((r) => { setTimeout(r, 70); });
+    await svc.search({ sort: 'trend', page: 1 });
+    assert.equal(browseCalls, afterFirst, '正常结果过了短 TTL 就被淘汰（短 TTL 误伤了正常档）');
+    console.log('  ✓ 异步：正常结果仍走长 TTL（短 TTL 只作用于降级档）');
+  } catch (e) {
+    console.log('  ✗ 正常结果 TTL 判据 — ' + (e && e.message)); failed += 1;
+  }
+
+  // ── A9：工坊下载并发闸（**行为**判据）───────────────────────────────────────
+  // 为什么必须是行为判据：闸管的是「同时在跑几个子进程」，而源码里 `maxConcurrent` 字面量还在
+  // ≠ 调度路径没被改坏 —— 去掉 while 条件、把闸值写死成大数、取消后仍被调度，字面量都留着。
+  // 这里注入假 detectBin / 假子进程，真跑 run() 的全流程（读凭据 → 建工作目录 → spawn →
+  // close），只拿「spawn 了几个 / 谁在跑 / 定时器还在不在」这些外部可见的事实下判。
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const sleep = (ms) => new Promise((r) => { realSetTimeout(r, ms); });
+  /** 轮询到条件成立（最多 ms 毫秒）；不成立返回 false，由调用方断言。 */
+  const until = async (pred, ms = 5000) => {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      if (pred()) return true;
+      await sleep(5);
+    }
+    return pred();
+  };
+  /** 异步判据：与同步 check 同一套输出口径。 */
+  const checkAsync = async (name, fn) => {
+    try { await fn(); console.log('  ✓ ' + name); }
+    catch (e) { console.log('  ✗ ' + name + ' — ' + (e && e.message)); failed += 1; }
+  };
+  /**
+   * 假子进程：spawn 时登记一条记录，close 之前一直占着「在跑」名额。
+   * `started()` 按 spawn 顺序给出 itemId —— 调度顺序与并发峰值都从这里读，不看源码。
+   */
+  const mkFakeSpawn = () => {
+    const spawned = [];
+    let live = 0;
+    let peak = 0;
+    const spawnImpl = (bin, args) => {
+      const child = new EventEmitter();
+      child.pid = 4242 + spawned.length;
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      child.stdin = { writable: true, destroyed: false, write() { return true; } };
+      child.kills = [];
+      child.kill = (sig) => { child.kills.push(sig); return true; };
+      const rec = { bin, args, child, itemId: args[args.indexOf('-pubfile') + 1], closed: false };
+      live += 1;
+      peak = Math.max(peak, live);
+      spawned.push(rec);
+      child.on('close', () => { live -= 1; rec.closed = true; });
+      return child;
+    };
+    return {
+      spawnImpl,
+      spawned,
+      live: () => live,
+      peak: () => peak,
+      started: () => spawned.map((r) => r.itemId),
+      // 退出码给 1：走 fail() 那条路，不碰 install（判据只关心调度，不管落盘）。
+      finish: (rec, code = 1) => { rec.child.emit('close', code); },
+    };
+  };
+  /** 每个用例一套干净的凭据 + 数据目录；LOCALAPPDATA 指到空目录，别让本机 Steam 登录态掺进来。 */
+  const a9Env = () => {
+    const dir = mkdtempSync(join(tmpdir(), 'we-ws-a9-'));
+    process.env.DSH_WE_DATA_DIR = dir;
+    process.env.LOCALAPPDATA = join(dir, 'local-empty');
+    writeCredentials('a9-user', 'pw', () => {});
+    return dir;
+  };
+  const mkDm = (fx, extra) => createDownloadManager({
+    detectBin: () => 'C:\\fake\\DepotDownloader.exe',
+    spawnImpl: fx.spawnImpl,
+    log: () => {},
+    getUploadDir: () => join(process.env.DSH_WE_DATA_DIR, 'uploads'),
+    ...(extra || {}),
+  });
+  const teardown = (dm, fx) => {
+    try { dm.dispose(); } catch { /* ignore */ }
+    for (const r of fx.spawned) { if (!r.closed) { try { fx.finish(r); } catch { /* ignore */ } } }
+  };
+  /**
+   * 只在判据窗口内接管 setTimeout / clearTimeout：用来数「管理器留下的悬空定时器」。
+   * 只算**保活**事件循环的那些（`hasRef()`）：killChild 的 SIGKILL 兜底本来就是 unref 的，
+   * 它不算悬空；排队的启动定时器是 ref 的，正是要抓的对象。
+   */
+  const withTimerProbe = async (fn) => {
+    const pending = new Set();
+    globalThis.setTimeout = function trackedSetTimeout(cb, ms, ...rest) {
+      const h = realSetTimeout(function () { pending.delete(h); return cb(...rest); }, ms);
+      pending.add(h);
+      return h;
+    };
+    globalThis.clearTimeout = function trackedClearTimeout(h) { pending.delete(h); return realClearTimeout(h); };
+    const refed = () => [...pending].filter((h) => typeof h.hasRef === 'function' && h.hasRef());
+    try { return await fn(refed); } finally {
+      globalThis.setTimeout = realSetTimeout;
+      globalThis.clearTimeout = realClearTimeout;
+    }
+  };
+
+  /**
+   * M1 判据专用环境：`depotdl-home` 里铺一棵 ~1.5k 目录的树，让 `run()` 的登录态体检
+   * （`tokenStorePresentP`）真的跨很多个事件循环 tick（实测数百毫秒）—— 只有体检还在
+   * await 中，cancel / dispose 才测得到本次异步化新开出的那个窗口。
+   * 树只造一棵，两个判据共用（每次进入前清掉 3s 的 token 存在性缓存）。
+   */
+  let tokenTreeDir = null;
+  const tokenTreeEnv = () => {
+    if (!tokenTreeDir) {
+      tokenTreeDir = a9Env();
+      const home = join(tokenTreeDir, 'depotdl-home');
+      for (let i = 0; i < 1500; i++) {
+        const d = join(home, 'iso' + Math.floor(i / 100), 'sub' + (i % 100));
+        mkdirSync(d, { recursive: true });
+        writeFileSync(join(d, 'f.dat'), 'x');
+      }
+    }
+    process.env.DSH_WE_DATA_DIR = tokenTreeDir;
+    process.env.LOCALAPPDATA = join(tokenTreeDir, 'local-empty');
+    __tokenWalkTestSeam.resetTokenPresenceCache();
+    return tokenTreeDir;
+  };
+  /**
+   * 等「这一轮体检」真的走完：再扫一遍同一棵树（第二次扫描起点晚于 run 里那次），
+   * 它回来时 run 的 await 必然已经落地；再多让一个 tick 给 continuation。
+   */
+  const drainTokenScan = async () => {
+    try { await __tokenWalkTestSeam.tokenStorePresentP(join(process.env.DSH_WE_DATA_DIR, 'depotdl-home')); } catch { /* ignore */ }
+    await sleep(80);
+  };
+
+  const prevA9Data = process.env.DSH_WE_DATA_DIR;
+  const prevA9Local = process.env.LOCALAPPDATA;
+  try {
+    await checkAsync('并发闸：默认同时最多 2 个在跑，其余停在 queued（list() 字段与排序不变）', async () => {
+      a9Env();
+      const fx = mkFakeSpawn();
+      const dm = mkDm(fx);
+      const ids = ['1001', '1002', '1003'].map((it) => dm.enqueue(it, 'T' + it));
+      assert.equal(ids.length, 3);
+      assert.ok(await until(() => fx.spawned.length >= 2), '迟迟没有任务启动');
+      await sleep(80); // 给「本不该启动的」留足时间窗
+      assert.equal(fx.spawned.length, 2, '超出并发上限的任务被启动了：' + fx.started().join(','));
+      assert.equal(fx.live(), 2);
+      const snap = dm.list();
+      assert.deepEqual(snap.map((t) => t.id), ids, 'list() 排序变了');
+      assert.deepEqual(snap.map((t) => t.status), ['authenticating', 'authenticating', 'queued']);
+      assert.equal(snap[2].startedAt, null, '排队任务不该有 startedAt');
+      assert.deepEqual(Object.keys(snap[0]).sort(), ['createdAt', 'errorCode', 'errorMsg', 'finishedAt',
+        'guard', 'id', 'itemId', 'progress', 'startedAt', 'status', 'title'], 'list() 字段变了');
+      teardown(dm, fx);
+    });
+
+    await checkAsync('并发闸：排队任务在前一个结束后才启动（按入队顺序补位，全程不超上限）', async () => {
+      a9Env();
+      const fx = mkFakeSpawn();
+      const dm = mkDm(fx, { maxConcurrent: 2 });
+      for (const it of ['2001', '2002', '2003', '2004', '2005']) dm.enqueue(it, 'T');
+      assert.ok(await until(() => fx.spawned.length === 2), '前两个任务没有启动');
+      assert.deepEqual(fx.started(), ['2001', '2002']);
+      // 结束 1 个 → 只补 1 个，且补的是队首
+      fx.finish(fx.spawned[0]);
+      assert.ok(await until(() => fx.spawned.length === 3), '前一个结束后没有补位');
+      await sleep(80);
+      assert.equal(fx.spawned.length, 3, '腾出 1 个名额却补了不止 1 个');
+      assert.deepEqual(fx.started(), ['2001', '2002', '2003']);
+      fx.finish(fx.spawned[1]);
+      assert.ok(await until(() => fx.spawned.length === 4), '第二次补位没发生');
+      fx.finish(fx.spawned[2]);
+      assert.ok(await until(() => fx.spawned.length === 5), '第三次补位没发生');
+      assert.deepEqual(fx.started(), ['2001', '2002', '2003', '2004', '2005']);
+      assert.ok(fx.peak() <= 2, '同时在跑的子进程超过上限：' + fx.peak());
+      teardown(dm, fx);
+    });
+
+    await checkAsync('并发闸：排队中的任务被 cancel 后不会被启动，队列照常往下走', async () => {
+      a9Env();
+      const fx = mkFakeSpawn();
+      const dm = mkDm(fx, { maxConcurrent: 1 });
+      const ids = ['3001', '3002', '3003'].map((it) => dm.enqueue(it, 'T'));
+      assert.ok(await until(() => fx.spawned.length === 1), '第一个任务没有启动');
+      assert.equal(dm.cancel(ids[1]), true, '排队任务取消失败');
+      const cancelled = dm.list().find((t) => t.id === ids[1]);
+      assert.equal(cancelled.status, 'failed');
+      assert.equal(cancelled.errorCode, 'cancelled');
+      // 腾出名额：第 3 个必须补位，被取消的第 2 个绝不能启动
+      fx.finish(fx.spawned[0]);
+      assert.ok(await until(() => fx.spawned.length === 2), '排队任务没有补位');
+      await sleep(120);
+      assert.deepEqual(fx.started(), ['3001', '3003'], '被取消的排队任务被启动了');
+      assert.equal(dm.list().find((t) => t.id === ids[1]).status, 'failed', '已取消的任务状态被改写');
+      assert.equal(dm.cancel(ids[1]), false, '已失败的任务还能再取消一次');
+      teardown(dm, fx);
+    });
+
+    await checkAsync('并发闸：dispose 后排队任务不再启动，且不留悬空定时器', async () => {
+      a9Env();
+      // ① 闸满时 dispose：在跑的子进程随 close 收尾时不得再把排队的拉起来
+      const fx = mkFakeSpawn();
+      const dm = mkDm(fx, { maxConcurrent: 1 });
+      for (const it of ['4001', '4002', '4003']) dm.enqueue(it, 'T');
+      assert.ok(await until(() => fx.spawned.length === 1), '第一个任务没有启动');
+      await withTimerProbe(async (refed) => {
+        dm.dispose();
+        assert.equal(refed().length, 0, 'dispose 之后还留着保活事件循环的定时器');
+        fx.finish(fx.spawned[0]);
+        await sleep(150);
+        assert.equal(refed().length, 0, 'dispose 之后又排了新的定时器');
+      });
+      assert.deepEqual(fx.started(), ['4001'], 'dispose 之后排队任务被启动了');
+      assert.deepEqual(dm.list(), [], 'dispose 之后任务表没清空');
+      // ② 入队后立刻 dispose（启动定时器还没触发）：定时器必须被清掉
+      const fx2 = mkFakeSpawn();
+      const dm2 = mkDm(fx2, { maxConcurrent: 2 });
+      await withTimerProbe(async (refed) => {
+        dm2.enqueue('4011', 'T');
+        dm2.enqueue('4012', 'T');
+        assert.ok(refed().length >= 1, '判据空转：入队没有排启动定时器');
+        dm2.dispose();
+        assert.equal(refed().length, 0, 'dispose 没有清掉已排的启动定时器');
+        await sleep(120);
+        assert.equal(fx2.spawned.length, 0, 'dispose 之后还起了子进程');
+      });
+    });
+
+    await checkAsync('体检 await 期间 cancel ⇒ 之后不再 spawn，状态保持 cancelled（不出现 done + errorCode:cancelled）', async () => {
+      tokenTreeEnv();
+      const fx = mkFakeSpawn();
+      let runStarted = false;
+      const dm = createDownloadManager({
+        detectBin: () => { runStarted = true; return 'C:\\fake\\DepotDownloader.exe'; },
+        spawnImpl: fx.spawnImpl,
+        log: () => {},
+        getUploadDir: () => join(process.env.DSH_WE_DATA_DIR, 'uploads'),
+      });
+      try {
+        const id = dm.enqueue('8001', 'T8001');
+        assert.ok(await until(() => runStarted, 5000), '任务没有进入 run');
+        // 大树让体检跨 tick：这里醒来时 run 还停在 `await tokenStorePresentP` 上。
+        // 先钉住这个窗口事实，否则判据会在「体检已经结束」时变成空转。
+        assert.equal(fx.spawned.length, 0, '判据空转：体检在 cancel 之前就结束并 spawn 了');
+        assert.equal(dm.list().find((t) => t.id === id).status, 'queued', '体检期间任务状态不该已被改写');
+        assert.equal(dm.cancel(id), true, '取消体检中的任务失败');
+        await drainTokenScan();
+        assert.equal(fx.spawned.length, 0, 'cancel 之后体检回来仍 spawn 了子进程');
+        const t = dm.list().find((x) => x.id === id);
+        assert.equal(t.status, 'failed', 'cancel 之后状态被改写成 ' + t.status);
+        assert.equal(t.errorCode, 'cancelled');
+        // 自相矛盾快照会直接进 /downloads 轮询响应：done 与 cancelled 不能同时成立。
+        assert.ok(!(t.status === 'done' && t.errorCode === 'cancelled'), '出现 done + errorCode:cancelled 的自相矛盾快照');
+        assert.equal(t.progress, 0, '取消后进度被后续步骤改成了 ' + t.progress);
+      } finally {
+        teardown(dm, fx);
+      }
+    });
+
+    await checkAsync('体检 await 期间 dispose ⇒ 之后不再 spawn、无 ref 定时器残留', async () => {
+      tokenTreeEnv();
+      const fx = mkFakeSpawn();
+      await withTimerProbe(async (refed) => {
+        let runStarted = false;
+        const dm = createDownloadManager({
+          detectBin: () => { runStarted = true; return 'C:\\fake\\DepotDownloader.exe'; },
+          spawnImpl: fx.spawnImpl,
+          log: () => {},
+          getUploadDir: () => join(process.env.DSH_WE_DATA_DIR, 'uploads'),
+        });
+        try {
+          dm.enqueue('8002', 'T8002');
+          assert.ok(await until(() => runStarted, 5000), '任务没有进入 run');
+          assert.equal(fx.spawned.length, 0, '判据空转：体检在 dispose 之前就结束并 spawn 了');
+          dm.dispose();
+          assert.equal(refed().length, 0, 'dispose 之后还留着保活事件循环的定时器');
+          await drainTokenScan();
+          assert.equal(fx.spawned.length, 0, 'dispose 之后体检回来仍 spawn 了子进程');
+          assert.equal(refed().length, 0, 'dispose 之后又排了新的保活定时器');
+          assert.deepEqual(dm.list(), [], 'dispose 之后任务表没清空');
+        } finally {
+          teardown(dm, fx);
+        }
+      });
+    });
+
+    await checkAsync('并发闸：run 抛异常（detectBin / spawn 同步抛）不卡死队列', async () => {
+      a9Env();
+      const fx = mkFakeSpawn();
+      let detectCalls = 0;
+      const dm = createDownloadManager({
+        // 第 1 个任务在 detectBin 就炸：run 直接 reject，调度器必须还名额
+        detectBin: () => { detectCalls += 1; if (detectCalls === 1) throw new Error('detectBin 炸了'); return 'C:\\fake\\DepotDownloader.exe'; },
+        // 第 2 个任务在 spawn 同步抛：run 内部 fail()，名额同样要还
+        spawnImpl: (bin, args) => {
+          if (args[args.indexOf('-pubfile') + 1] === '5002') throw new Error('spawn 炸了');
+          return fx.spawnImpl(bin, args);
+        },
+        log: () => {},
+        getUploadDir: () => join(process.env.DSH_WE_DATA_DIR, 'uploads'),
+        maxConcurrent: 1,
+      });
+      const ids = ['5001', '5002', '5003'].map((it) => dm.enqueue(it, 'T'));
+      assert.ok(await until(() => fx.spawned.length === 1), '异常之后队列没有继续往下走');
+      await sleep(120);
+      assert.deepEqual(fx.started(), ['5003'], '异常路径把队列顺序 / 补位弄乱了');
+      assert.equal(fx.peak(), 1, '异常路径让并发越界了：' + fx.peak());
+      const t2 = dm.list().find((t) => t.id === ids[1]);
+      assert.equal(t2.status, 'failed');
+      assert.equal(t2.errorCode, 'spawn');
+      teardown(dm, fx);
+    });
+
+    await checkAsync('并发闸：retry 重新排队也过闸（不会顶穿上限）', async () => {
+      a9Env();
+      const fx = mkFakeSpawn();
+      const dm = mkDm(fx, { maxConcurrent: 1 });
+      const ids = ['6001', '6002'].map((it) => dm.enqueue(it, 'T'));
+      assert.ok(await until(() => fx.spawned.length === 1), '第一个任务没有启动');
+      assert.equal(dm.cancel(ids[0]), true);
+      fx.finish(fx.spawned[0]);
+      assert.ok(await until(() => fx.spawned.length === 2), '取消后排队任务没有补位');
+      assert.equal(dm.retry(ids[1]), false, '在跑的任务不该能重试');
+      assert.equal(dm.retry(ids[0]), true, '失败的任务重试失败');
+      await sleep(120);
+      assert.equal(fx.spawned.length, 2, 'retry 绕过了并发闸');
+      assert.equal(fx.peak(), 1, 'retry 顶穿了并发上限：' + fx.peak());
+      fx.finish(fx.spawned[1]);
+      assert.ok(await until(() => fx.spawned.length === 3), '重试的任务没有在腾出名额后启动');
+      assert.deepEqual(fx.started(), ['6001', '6002', '6001']);
+      teardown(dm, fx);
+    });
+
+    await checkAsync('并发闸：maxConcurrent 可注入，非法值回落默认 2', async () => {
+      a9Env();
+      for (const [max, expect] of [[1, 1], [3, 3], [0, 2], [-1, 2], [NaN, 2]]) {
+        const fx = mkFakeSpawn();
+        const dm = mkDm(fx, { maxConcurrent: max });
+        for (const it of ['7001', '7002', '7003', '7004']) dm.enqueue(it, 'T');
+        assert.ok(await until(() => fx.spawned.length === expect),
+          'maxConcurrent=' + String(max) + ' 时没有起到 ' + expect + ' 个');
+        await sleep(60);
+        assert.equal(fx.spawned.length, expect, 'maxConcurrent=' + String(max) + ' 时并发不对：' + fx.started().join(','));
+        teardown(dm, fx);
+      }
+    });
+  } finally {
+    if (prevA9Data === undefined) delete process.env.DSH_WE_DATA_DIR; else process.env.DSH_WE_DATA_DIR = prevA9Data;   // eslint-disable-line require-atomic-updates -- 顺序 await 的判据；env 无并发读写
+    if (prevA9Local === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = prevA9Local;   // eslint-disable-line require-atomic-updates -- 顺序 await 的判据；env 无并发读写
+    // 体检大树（1.5k 目录）不留给 tmp 目录：A9 的其它小目录维持原有行为，这棵单独清掉。
+    if (tokenTreeDir) { try { rmSync(tokenTreeDir, { recursive: true, force: true }); } catch { /* ignore */ } }
+  }
+
+  // ── A10：下载工具状态接口的异步探测链（**行为**判据）─────────────────────────
+  // 为什么必须是行为判据：这一轮改的是「探测怎么跑」——把异步换回同步、去掉 in-flight 去重、
+  // 去掉 TTL、给两条链各开一份缓存，源码里的字面量（execFile / DETECT_TTL_MS / _detectCache）
+  // 全都还在。所以下面只认外部可见的事实：探测被调了几次、是哪条链调的、探测挂起时事件循环
+  // 有没有转、应答长什么样。
+  const realNow = Date.now;
+  /** 手动闸门：夹具把探测挂在这上面，直到 release()。 */
+  const mkGate = () => {
+    let release;
+    const p = new Promise((r) => { release = r; });
+    return { p, release: () => release() };
+  };
+  /**
+   * 装一对探测夹具并返回计数器（sync / async 各计各的）。
+   * 同步夹具形状同 defaultRunCmd（{ status, stdout }），异步夹具形状同 defaultRunCmdAsync
+   * （resolve { stdout } / reject）；缺省 = 未命中。
+   */
+  const a10Probe = (syncImpl, asyncImpl) => {
+    const calls = { sync: 0, async: 0 };
+    __detectTestSeam.setRunCmd((cmd, args, opts) => {
+      calls.sync += 1;
+      return syncImpl ? syncImpl(cmd, args, opts) : { status: 1, stdout: '' };
+    });
+    __detectTestSeam.setRunCmdAsync((cmd, args, opts) => {
+      calls.async += 1;
+      return asyncImpl ? asyncImpl(cmd, args, opts) : Promise.resolve({ stdout: '' });
+    });
+    return calls;
+  };
+  /** 探测环境隔离：数据目录 / LOCALAPPDATA 指到空目录，摘掉 DSH_DEPOTDL_PATH（否则本机状态掺进来）。 */
+  const a10Env = () => {
+    const dir = mkdtempSync(join(tmpdir(), 'we-ws-a10-'));
+    process.env.DSH_WE_DATA_DIR = dir;
+    process.env.LOCALAPPDATA = join(dir, 'local-empty');
+    delete process.env.DSH_DEPOTDL_PATH;
+    return dir;
+  };
+  /** 假 webServer：把 registerWorkshopRoutes 注册的 prefix handler 抓出来直接调用。 */
+  const a10Handler = (statusImpl) => {
+    let handler = null;
+    registerWorkshopRoutes({ register: (def) => { handler = def.handler; return () => {}; } }, {
+      disposers: [], base: '/api', log: () => {}, armBodyIdleTimeout: () => {},
+      workshop: {}, downloads: {}, credentials: {},
+      // 与 lib/index.js 的接线逐字一致：status 就是 toolStatus() 的返回值。
+      tools: { status: statusImpl || (() => toolStatus()), install: () => Promise.resolve({}), rememberMode: () => {} },
+    });
+    return handler;
+  };
+  const a10Res = () => {
+    const out = { statusCode: 0, headers: {}, body: '', ended: false };
+    out.setHeader = (k, v) => { out.headers[String(k).toLowerCase()] = v; };
+    out.end = (b) => { out.body = b == null ? '' : String(b); out.ended = true; };
+    return out;
+  };
+  const a10Req = () => ({ url: '/api/workshop/download-tool', method: 'GET', headers: {}, on() {} });
+  /**
+   * 判据窗口内接住未处理的拒绝：路由漏接 reject 时，那条 Promise 会变成 unhandledRejection，
+   * 而 Node 的默认行为是**整个宿主进程**崩掉（本仓有过 uncaughtException 带走 DSH NEXT 的实锤）。
+   * 挂上监听把「崩进程」降级成「记一笔、判据判红」，最后在 finally 里摘掉。
+   */
+  const unhandled = [];
+  const onUnhandled = (e) => { unhandled.push(String((e && e.message) || e)); };
+  process.on('unhandledRejection', onUnhandled);
+
+  const prevA10Data = process.env.DSH_WE_DATA_DIR;
+  const prevA10Local = process.env.LOCALAPPDATA;
+  const prevA10Depot = process.env.DSH_DEPOTDL_PATH;
+  try {
+    await checkAsync('状态接口：探测挂起时不阻塞事件循环（走异步链、同步链一次都没碰）', async () => {
+      a10Env();
+      invalidateDetectCache();
+      const g = mkGate();
+      const calls = a10Probe(
+        // 同步夹具：真 spawnSync 就是这样把事件循环钉死的 —— 实现若退回同步链，这里如实复现。
+        () => { const t0 = realNow(); while (realNow() - t0 < 60) { /* 忙等 = 阻塞 */ } return { status: 1, stdout: '' }; },
+        () => g.p.then(() => ({ stdout: '' })),
+      );
+      const handler = a10Handler();
+      const res = a10Res();
+      const order = [];
+      handler(a10Req(), res);
+      order.push('handler-returned');
+      // 探测还挂着：事件循环必须照常转（这个 sleep 能回来就是证据），且应答还没发出。
+      await sleep(40);
+      order.push('loop-turned');
+      assert.equal(res.ended, false, '探测还挂起时应答已经发出 —— 探测没被等待（或压根没探）');
+      setImmediate(() => { order.push('immediate'); g.release(); });
+      assert.ok(await until(() => res.ended, 3000), '探测放行后一直没有应答');
+      order.push('responded');
+      assert.deepEqual(order, ['handler-returned', 'loop-turned', 'immediate', 'responded'],
+        '事件循环在探测期间没有推进：' + order.join(' → '));
+      assert.equal(res.statusCode, 200);
+      assert.equal(calls.async, 1, '状态接口没有走异步探测链');
+      assert.equal(calls.sync, 0, '状态接口碰了同步探测链（它会把事件循环钉死）');
+    });
+
+    await checkAsync('状态接口：并发请求只探测一次（in-flight 去重），且拿到同一份答案', async () => {
+      a10Env();
+      invalidateDetectCache();
+      const g = mkGate();
+      const calls = a10Probe(null, () => g.p.then(() => ({ stdout: '/fake/DepotDownloader\n' })));
+      const handler = a10Handler();
+      const all = [a10Res(), a10Res(), a10Res()];
+      for (const res of all) handler(a10Req(), res);
+      await sleep(30);
+      assert.equal(calls.async, 1, '并发请求各探了一次：' + calls.async);
+      assert.equal(calls.sync, 0);
+      assert.ok(all.every((r) => !r.ended), '探测挂起期间不应答');
+      g.release();
+      assert.ok(await until(() => all.every((r) => r.ended), 3000), '并发请求没有全部应答');
+      const bodies = all.map((r) => r.body);
+      assert.equal(new Set(bodies).size, 1, '并发请求拿到了不同答案');
+      assert.equal(JSON.parse(bodies[0]).detectSource, 'path');
+      // 去重只针对「在飞」那一次：探测落地后缓存接管，再来一个请求不该再探。
+      const again = a10Res();
+      handler(a10Req(), again);
+      assert.ok(await until(() => again.ended, 3000));
+      assert.equal(calls.async, 1, '探测落地后仍重复探测');
+    });
+
+    await checkAsync('探测缓存：TTL 内不重复探测，过期后重新探测（两条链同一个 TTL）', async () => {
+      a10Env();
+      invalidateDetectCache();
+      const calls = a10Probe();
+      const first = await detectCachedAsync();
+      assert.equal(calls.async, 1, '首次请求没有探测');
+      await detectCachedAsync();
+      assert.equal(calls.async, 1, 'TTL 内重复探测了');
+      // 同步链直接读异步链刚写下的缓存：既不重复探测，答案也必须同形。
+      assert.deepEqual(detectCached(), first);
+      assert.equal(calls.sync, 0, '同步链没有复用异步链写的缓存');
+      // 拨快时钟越过 60s TTL：必须重新探测（in-flight 槽位也必须已经释放，否则会并进旧 Promise）。
+      const t0 = realNow();
+      Date.now = () => t0 + 61 * 1000;
+      let afterExpiry;
+      try { afterExpiry = await detectCachedAsync(); } finally { Date.now = realNow; }
+      assert.equal(calls.async, 2, 'TTL 过期后没有重新探测');
+      assert.deepEqual(afterExpiry, first);
+      assert.deepEqual(detectCached(), first);
+      assert.equal(calls.sync, 0, '同步链在 TTL 内又探了一次');
+      // 同步链自己的 TTL 语义不变：过期后重探。
+      invalidateDetectCache();
+      detectCached();
+      assert.equal(calls.sync, 1);
+      detectCached();
+      assert.equal(calls.sync, 1, '同步链 TTL 内重复探测了');
+      const t1 = realNow();
+      Date.now = () => t1 + 61 * 1000;
+      try { detectCached(); } finally { Date.now = realNow; }
+      assert.equal(calls.sync, 2, '同步链 TTL 过期后没有重新探测');
+    });
+
+    await checkAsync('两条链共用一份缓存：谁先探到谁写，另一条不重复探（两个方向）', async () => {
+      a10Env();
+      // 方向 A：同步链先探 → 异步链直接读
+      invalidateDetectCache();
+      let calls = a10Probe(() => ({ status: 0, stdout: '/sync/DepotDownloader\n' }), null);
+      const s = detectCached();
+      const a = await detectCachedAsync();
+      assert.deepEqual(a, s, '异步链给出的答案与同步链不同');
+      assert.equal(calls.sync, 1);
+      assert.equal(calls.async, 0, '异步链没有复用同步链写的缓存（各探了一次）');
+      // 方向 B：异步链先探 → 同步链直接读
+      invalidateDetectCache();
+      calls = a10Probe(null, () => Promise.resolve({ stdout: '/async/DepotDownloader\n' }));
+      const a2 = await detectCachedAsync();
+      const s2 = detectCached();
+      assert.deepEqual(s2, a2, '同步链给出的答案与异步链不同');
+      assert.equal(calls.async, 1);
+      assert.equal(calls.sync, 0, '同步链没有复用异步链写的缓存（各探了一次）');
+      // 两条链的返回形状必须完全一致（字段名 / 顺序 / 类型）
+      assert.deepEqual(Object.keys(a2), Object.keys(a));
+      assert.equal(a.source, 'path');
+      assert.equal(a2.source, 'path');
+      assert.equal(a.path, '/sync/DepotDownloader');
+      assert.equal(a2.path, '/async/DepotDownloader');
+    });
+
+    await checkAsync('探测失败 / 超时的回退与同步链逐字同口径（命中 / 非零退出 / 抛异常 / 超时 / 空输出）', async () => {
+      a10Env();
+      const HIT = '/usr/bin/DepotDownloader';
+      const cases = [
+        ['命中', () => ({ status: 0, stdout: HIT + '\n' }), () => Promise.resolve({ stdout: HIT + '\n' }), HIT],
+        ['非零退出', () => ({ status: 1, stdout: HIT + '\n' }),
+          () => Promise.reject(Object.assign(new Error('Command failed'), { code: 1 })), null],
+        ['抛异常 / 拒绝', () => { throw new Error('boom'); }, () => Promise.reject(new Error('boom')), null],
+        ['5s 超时被杀', () => ({ status: null, signal: 'SIGTERM', error: new Error('spawnSync ETIMEDOUT') }),
+          () => Promise.reject(Object.assign(new Error('Command failed'), { killed: true, signal: 'SIGTERM', code: null })), null],
+        ['空输出', () => ({ status: 0, stdout: '' }), () => Promise.resolve({ stdout: '' }), null],
+        ['同形状夹具给了非零 status', () => ({ status: 1, stdout: HIT + '\n' }),
+          () => Promise.resolve({ status: 1, stdout: HIT + '\n' }), null],
+      ];
+      for (const [label, syncImpl, asyncImpl, expect] of cases) {
+        const sv = whichOnPath('DepotDownloader', 'linux', syncImpl);
+        const av = await whichOnPathAsync('DepotDownloader', 'linux', asyncImpl);
+        assert.equal(sv, expect, label + '（同步链）');
+        assert.equal(av, expect, label + '（异步链）');
+        assert.equal(av, sv, label + '：两条链口径不一致');
+      }
+      // detect 层：探测失败时两条链都不许把 PATH 当命中，且整体答案必须一致。
+      invalidateDetectCache();
+      const calls = a10Probe(() => { throw new Error('探测炸了'); }, () => Promise.reject(new Error('探测炸了')));
+      const ds = detectCached();
+      invalidateDetectCache();
+      const da = await detectCachedAsync();
+      assert.deepEqual(da, ds, '探测失败时两条链的 detect 结果不一致');
+      assert.notEqual(ds.source, 'path', '探测失败却被当成 PATH 命中');
+      assert.equal(calls.sync, 1);
+      assert.equal(calls.async, 1);
+      // 真跑一遍两条默认执行器（spawnSync vs execFile）：本机环境的答案必须一致。
+      __detectTestSeam.reset();
+      const name = binFileName(process.platform);
+      assert.equal(await whichOnPathAsync(name, process.platform), whichOnPath(name, process.platform),
+        '真执行器两条链给出不同答案');
+    });
+
+    await checkAsync('对外 JSON 契约逐字不变（成功 200 的字段 / 顺序 / 头；失败 500 { error }）', async () => {
+      a10Env();
+      invalidateDetectCache();
+      a10Probe(null, () => Promise.resolve({ stdout: '/fake/DepotDownloader\n' }));
+      const handler = a10Handler();
+      const res = a10Res();
+      handler(a10Req(), res);
+      assert.ok(await until(() => res.ended, 3000), '状态接口没有应答');
+      assert.equal(res.statusCode, 200);
+      assert.equal(res.headers['content-type'], 'application/json; charset=utf-8');
+      assert.equal(res.headers['cache-control'], 'no-store');
+      // 逐字比对：键集合、键顺序、默认值一个都不能变（path 未装时整个键消失，见下一个用例）。
+      assert.equal(res.body, JSON.stringify({
+        supported: platformAsset() !== null,
+        installed: true,
+        path: '/fake/DepotDownloader',
+        version: null,
+        detectSource: 'path',
+        license: 'GPL-2.0',
+        source: 'https://github.com/SteamRE/DepotDownloader',
+        upstreamVersion: DEPOTDL_VERSION,
+        expectedDownloadBytes: EXPECTED_DOWNLOAD_BYTES,
+        lastMode: null,
+      }), '成功应答的 JSON 逐字变了');
+
+      // 未安装：`path` 键必须整个消失（undefined 被 JSON.stringify 丢掉），detectSource 回落 null。
+      invalidateDetectCache();
+      a10Probe(null, () => Promise.resolve({ stdout: '' }));
+      const miss = a10Res();
+      handler(a10Req(), miss);
+      assert.ok(await until(() => miss.ended, 3000));
+      assert.equal(miss.statusCode, 200);
+      const parsed = JSON.parse(miss.body);
+      assert.deepEqual(Object.keys(parsed), parsed.installed
+        ? ['supported', 'installed', 'path', 'version', 'detectSource', 'license', 'source', 'upstreamVersion', 'expectedDownloadBytes', 'lastMode']
+        : ['supported', 'installed', 'version', 'detectSource', 'license', 'source', 'upstreamVersion', 'expectedDownloadBytes', 'lastMode']);
+      assert.equal(parsed.installed, parsed.detectSource !== null);
+      assert.equal(parsed.version, null);
+      assert.equal(parsed.lastMode, null);
+
+      // 失败语义：拒绝与同步抛都是 500 + { error: <message> }（与旧同步版本同口径）。
+      const unhandledBefore = unhandled.length;
+      const rejected = a10Res();
+      a10Handler(() => Promise.reject(new Error('探测炸了')))(a10Req(), rejected);
+      assert.ok(await until(() => rejected.ended, 3000), '拒绝时没有应答');
+      assert.equal(rejected.statusCode, 500);
+      assert.deepEqual(JSON.parse(rejected.body), { error: '探测炸了' });
+
+      const thrown = a10Res();
+      a10Handler(() => { throw new Error('同步炸了'); })(a10Req(), thrown);
+      assert.ok(await until(() => thrown.ended, 3000), '同步抛时没有应答');
+      assert.equal(thrown.statusCode, 500);
+      assert.deepEqual(JSON.parse(thrown.body), { error: '同步炸了' });
+
+      // 失败路径必须**应答**，不能把拒绝晾在事件循环上（那会带走整个宿主进程）。
+      await sleep(30);
+      assert.equal(unhandled.length, unhandledBefore, '出现了没人接的 Promise 拒绝：' + unhandled.join(' | '));
+    });
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+    __detectTestSeam.reset();
+    Date.now = realNow;   // eslint-disable-line require-atomic-updates -- 顺序 await 的判据；Date.now 无并发读写
+    if (prevA10Data === undefined) delete process.env.DSH_WE_DATA_DIR; else process.env.DSH_WE_DATA_DIR = prevA10Data;
+    if (prevA10Local === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = prevA10Local;
+    if (prevA10Depot === undefined) delete process.env.DSH_DEPOTDL_PATH; else process.env.DSH_DEPOTDL_PATH = prevA10Depot;
+  }
+
+  // ── 任务 1：DSH_WE_PASSWORD_POLICY 的**读取**语义（行为判据）─────────────────
+  // 为什么必须是行为判据：这一轮改的是「策略管不管读」—— 把 readCredentials 里的策略判断
+  // 删掉、把 `never` 的清除摘掉、把日志摘掉，源码里的字面量（DSH_WE_PASSWORD_POLICY /
+  // _sessionPassword / passwordEnc / passwordSaved）全都还在。所以下面只认外部可见的事实：
+  // 读出来的 password 是什么、有没有真的去解密、盘上的文件变成了什么样、有没有留痕。
+  //
+  // ⚠️ 为什么必须注入假加密后端：沙箱里 spawn 全是 EPERM（PowerShell / security /
+  //    secret-tool 一个都起不来），真后端下 unprotectSecret 一律返回 ''，`auto` 与
+  //    `memory-only` 从外面**看不出区别** —— 那种判据是恒真的，咬不住任何变异。
+  let t1Seq = 0;
+  /**
+   * 按策略加载一份**全新**的 download-manager 实例（策略在模块求值期读环境变量，
+   * 同一份实例换 env 没用；query 串让 Node 走另一个模块实例，天然隔离）。
+   */
+  const loadDmForPolicy = async (policy) => {
+    const prev = process.env.DSH_WE_PASSWORD_POLICY;
+    process.env.DSH_WE_PASSWORD_POLICY = policy;
+    t1Seq += 1;
+    try { return await import('../lib/download-manager.js?policy=' + policy + '&seq=' + t1Seq); }
+    finally { if (prev === undefined) delete process.env.DSH_WE_PASSWORD_POLICY; else process.env.DSH_WE_PASSWORD_POLICY = prev; }   // eslint-disable-line require-atomic-updates -- 顺序 await 的判据；env 无并发读写
+  };
+  /** 可观测的假加密后端：把「有没有读盘 / 有没有清系统密钥库」变成可数的事实。 */
+  const t1Backend = () => {
+    const calls = { protect: 0, unprotect: 0, forget: 0, unprotects: [], forgets: [] };
+    return {
+      calls,
+      impl: {
+        protect: (plain, username) => { calls.protect += 1; return plain ? { enc: 'fake', data: 'ENC:' + plain, account: username } : null; },
+        unprotect: (rec) => { calls.unprotect += 1; calls.unprotects.push(rec); return rec && typeof rec.data === 'string' ? rec.data.replace(/^ENC:/, '') : ''; },
+        forget: (rec) => { calls.forget += 1; calls.forgets.push(rec); },
+      },
+    };
+  };
+  const t1Env = () => {
+    const dir = mkdtempSync(join(tmpdir(), 'we-ws-t1-'));
+    process.env.DSH_WE_DATA_DIR = dir;
+    process.env.LOCALAPPDATA = join(dir, 'local-empty');
+    return dir;
+  };
+  /** 直接把凭据文件写成我们要的形状（不经 writeCredentials，才能摆出「盘上已有旧密码」）。 */
+  const t1WriteRaw = (m, obj) => writeFileSync(m.credentialsPath(), JSON.stringify(obj), 'utf8');
+  const t1ReadRaw = (m) => JSON.parse(readFileSync(m.credentialsPath(), 'utf8'));
+
+  const prevT1Data = process.env.DSH_WE_DATA_DIR;
+  const prevT1Local = process.env.LOCALAPPDATA;
+  const prevT1Policy = process.env.DSH_WE_PASSWORD_POLICY;
+  try {
+    await checkAsync('策略 auto：盘上密文 / 明文照常可用（真的发起了解密），passwordSaved 如实', async () => {
+      const m = await loadDmForPolicy('auto');
+      const be = t1Backend();
+      m.__credTestSeam.setSecretBackend(be.impl);
+      t1Env();
+      // ① 密文形态
+      t1WriteRaw(m, { username: 'alice', passwordEnc: { enc: 'fake', data: 'ENC:cipher-pw' }, token: false, verifiedAt: 0, lastAuthError: '' });
+      let c = m.readCredentials();
+      assert.equal(c.password, 'cipher-pw', 'auto 下盘上密文没有被解出来用');
+      assert.equal(be.calls.unprotect, 1, 'auto 下没有发起解密');
+      assert.equal(c.passwordSaved, true, 'auto 下盘上有密码，passwordSaved 必须是 true');
+      assert.equal((await m.credentialsStatus()).passwordSaved, true);
+      assert.equal((await m.credentialsStatus()).password, undefined, '状态接口回传了密码');
+      // ② 明文形态（旧格式）
+      t1WriteRaw(m, { username: 'alice', password: 'plain-pw', token: false, verifiedAt: 0, lastAuthError: '' });
+      c = m.readCredentials();
+      assert.equal(c.password, 'plain-pw', 'auto 下盘上明文没有被用上');
+      assert.equal(be.calls.protect, 1, '明文没有走「读到后原地加密重写」的迁移');
+      const raw = t1ReadRaw(m);
+      assert.ok(raw.passwordEnc, '迁移后盘上应当是密文');
+      assert.ok(!raw.password, '迁移后盘上还留着明文');
+      assert.equal(c.passwordSaved, true, '迁移后盘上仍有密码，passwordSaved 必须是 true');
+    });
+
+    await checkAsync('策略 memory-only：盘上密文 / 明文一律不用（连解密都不发起），会话内存里的密码照常用', async () => {
+      const m = await loadDmForPolicy('memory-only');
+      const be = t1Backend();
+      m.__credTestSeam.setSecretBackend(be.impl);
+      t1Env();
+      // ① 盘上密文
+      t1WriteRaw(m, { username: 'alice', passwordEnc: { enc: 'fake', data: 'ENC:cipher-pw' }, token: false, verifiedAt: 0, lastAuthError: '' });
+      let c = m.readCredentials();
+      assert.equal(c.password, '', 'memory-only 仍把盘上密文解出来用了');
+      assert.equal(be.calls.unprotect, 0, 'memory-only 仍去解密盘上密文');
+      assert.equal(c.passwordSaved, true, 'memory-only 不该动盘上密码，passwordSaved 必须如实为 true');
+      assert.ok(t1ReadRaw(m).passwordEnc, 'memory-only 把盘上密文删了（清除是 never 的职责）');
+      // ② 盘上明文
+      t1WriteRaw(m, { username: 'alice', password: 'plain-pw', token: false, verifiedAt: 0, lastAuthError: '' });
+      c = m.readCredentials();
+      assert.equal(c.password, '', 'memory-only 仍用了盘上明文');
+      assert.equal(be.calls.unprotect, 0);
+      // ③ 正对照：会话内存里的密码照常用 —— 否则上面两条只是「永远为空」的恒真判据。
+      m.writeCredentials('alice', 'mem-pw', () => {});
+      c = m.readCredentials();
+      assert.equal(c.password, 'mem-pw', 'memory-only 没用上会话内存里的密码');
+      assert.equal(be.calls.unprotect, 0, 'memory-only 去解密了（此刻盘上不该有密文）');
+      const raw = t1ReadRaw(m);
+      assert.ok(!raw.password && !raw.passwordEnc, 'memory-only 把密码写盘了');
+      assert.equal(c.passwordSaved, false);
+      assert.equal((await m.credentialsStatus()).passwordPolicy, 'memory-only');
+    });
+
+    await checkAsync('策略 never：不用盘上密码 + 主动清除盘上密文（含系统密钥库条目）+ 留痕 + passwordSaved 诚实 + 幂等', async () => {
+      const m = await loadDmForPolicy('never');
+      const be = t1Backend();
+      m.__credTestSeam.setSecretBackend(be.impl);
+      t1Env();
+      const logs = [];
+      // 日志出口按**生产接线**注入（createDownloadManager({ log })），不走判据专用 setter。
+      m.createDownloadManager({ detectBin: () => null, log: (msg, lv) => logs.push(String(lv) + '|' + String(msg)) }).dispose();
+      // ① 密文形态
+      t1WriteRaw(m, { username: 'alice', passwordEnc: { enc: 'fake', data: 'ENC:cipher-pw', account: 'alice' }, token: true, verifiedAt: 7, lastAuthError: 'x' });
+      let c = m.readCredentials();
+      assert.equal(c.password, '', 'never 仍把盘上密文解出来用了');
+      assert.equal(be.calls.unprotect, 0, 'never 仍去解密盘上密文');
+      const raw = t1ReadRaw(m);
+      assert.equal(raw.passwordEnc, undefined, 'never 没有清掉盘上密文');
+      assert.ok(!raw.password, 'never 没有清掉盘上明文');
+      assert.equal(be.calls.forget, 1, 'never 没有同步清掉系统密钥库条目（会留孤儿凭据）');
+      assert.equal(be.calls.forgets[0] && be.calls.forgets[0].enc, 'fake');
+      assert.ok(logs.some((l) => /never/.test(l) && /清除/.test(l)), '清除盘上密码没有留痕：' + JSON.stringify(logs));
+      assert.equal(c.passwordSaved, false, 'passwordSaved 不诚实（盘上已经没有了）');
+      // 其余字段一个都不能动
+      assert.equal(raw.username, 'alice');
+      assert.equal(raw.token, true);
+      assert.equal(raw.verifiedAt, 7);
+      assert.equal(raw.lastAuthError, 'x');
+      // 面板路径（credentialsStatus）看到的必须是同一份事实
+      const st = await m.credentialsStatus();
+      assert.equal(st.passwordSaved, false);
+      assert.equal(st.password, undefined);
+      assert.equal(st.passwordPolicy, 'never');
+      // 幂等：再读不重复写、不重复记日志、不重复清密钥库
+      const logsBefore = logs.length;
+      m.readCredentials();
+      assert.equal(logs.length, logsBefore, '幂等性被破坏：重复清除 / 重复记日志');
+      assert.equal(be.calls.forget, 1, '幂等性被破坏：重复清系统密钥库');
+      // ② 明文形态同样要清
+      t1WriteRaw(m, { username: 'alice', password: 'plain-pw', token: false, verifiedAt: 0, lastAuthError: '' });
+      c = m.readCredentials();
+      assert.equal(c.password, '', 'never 仍用了盘上明文');
+      const raw2 = t1ReadRaw(m);
+      assert.ok(!raw2.password && !raw2.passwordEnc, 'never 没有清掉盘上明文');
+      assert.equal(c.passwordSaved, false);
+      // ③ never 下新写的密码也不许留在会话内存里
+      m.writeCredentials('alice', 'never-pw', () => {});
+      assert.equal(m.readCredentials().password, '', 'never 把密码留在了会话内存里');
+    });
+
+    await checkAsync('策略 never：清除失败时 passwordSaved 保持诚实（仍报 true）并留下失败日志', async () => {
+      const m = await loadDmForPolicy('never');
+      const be = t1Backend();
+      m.__credTestSeam.setSecretBackend(be.impl);
+      t1Env();
+      const logs = [];
+      m.createDownloadManager({ detectBin: () => null, log: (msg, lv) => logs.push(String(lv) + '|' + String(msg)) }).dispose();
+      t1WriteRaw(m, { username: 'alice', passwordEnc: { enc: 'fake', data: 'ENC:cipher-pw' }, token: false, verifiedAt: 0, lastAuthError: '' });
+      // 把原子写的临时文件路径占成**目录** ⇒ writeFileSync 必失败 ⇒ 清除写不进去。
+      mkdirSync(m.credentialsPath() + '.' + process.pid + '.tmp', { recursive: true });
+      const c = m.readCredentials();
+      assert.equal(c.password, '', 'never 在清除失败时仍用了盘上密码');
+      assert.equal(c.passwordSaved, true, '清除失败却报「盘上没有密码」—— passwordSaved 不诚实');
+      assert.ok(logs.some((l) => /失败/.test(l)), '清除失败没有留痕：' + JSON.stringify(logs));
+      assert.ok(t1ReadRaw(m).passwordEnc, '盘上密文被动了（清除明明失败了）');
+    });
+
+    await checkAsync('策略非法值按 auto 处理（不会静默变成「不读盘」）', async () => {
+      const m = await loadDmForPolicy('bogus');
+      const be = t1Backend();
+      m.__credTestSeam.setSecretBackend(be.impl);
+      t1Env();
+      t1WriteRaw(m, { username: 'alice', passwordEnc: { enc: 'fake', data: 'ENC:cipher-pw' }, token: false, verifiedAt: 0, lastAuthError: '' });
+      const c = m.readCredentials();
+      assert.equal(c.password, 'cipher-pw', '非法策略值被当成了「不读盘」');
+      assert.equal(be.calls.unprotect, 1);
+      assert.equal((await m.credentialsStatus()).passwordPolicy, 'auto');
+    });
+  } finally {
+    if (prevT1Data === undefined) delete process.env.DSH_WE_DATA_DIR; else process.env.DSH_WE_DATA_DIR = prevT1Data;   // eslint-disable-line require-atomic-updates -- 顺序 await 的判据；env 无并发读写
+    if (prevT1Local === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = prevT1Local;   // eslint-disable-line require-atomic-updates -- 顺序 await 的判据；env 无并发读写
+    if (prevT1Policy === undefined) delete process.env.DSH_WE_PASSWORD_POLICY; else process.env.DSH_WE_PASSWORD_POLICY = prevT1Policy;   // eslint-disable-line require-atomic-updates -- 顺序 await 的判据；env 无并发读写
+  }
+
+  // ── 任务 2：安装收尾（删除 + 拷贝）不再阻塞事件循环（行为判据）──────────────
+  // 为什么必须是行为判据：把 install / copyRecursive 换回同步、把 `await` 摘掉、把「先安检
+  // 后删旧目录」的顺序调换、把取消窗口的守护摘掉 —— 源码里的字面量（fs.promises / rm /
+  // copyFile / inspectWorkdirBeforeInstall）全都还在。所以下面只认外部可见的事实：
+  // close 回调返回那一刻任务是什么状态、拷贝期间事件循环转了几圈、有没有观察到「拷了一半」、
+  // 失败时旧安装还在不在、临时目录清没清。
+  const t2Env = () => {
+    const dir = mkdtempSync(join(tmpdir(), 'we-ws-t2-'));
+    process.env.DSH_WE_DATA_DIR = dir;
+    process.env.LOCALAPPDATA = join(dir, 'local-empty');
+    writeCredentials('t2-user', 'pw', () => {});
+    return dir;
+  };
+  const t2MkDm = (fx, getUploadDir) => createDownloadManager({
+    detectBin: () => 'C:\\fake\\DepotDownloader.exe',
+    spawnImpl: fx.spawnImpl,
+    log: () => {},
+    getUploadDir: getUploadDir || (() => join(process.env.DSH_WE_DATA_DIR, 'uploads')),
+  });
+  const t2Workdir = (id) => join(process.env.DSH_WE_DATA_DIR, 'workshop-work', 'task-' + id);
+  /** 铺一个能过安检的 WE 工程（`files` 个小文件）+ 两个必须被跳过的 DD 元数据条目。 */
+  const t2Fill = (workdir, files) => {
+    writeFileSync(join(workdir, 'project.json'), JSON.stringify({ type: 'scene', title: 't2' }), 'utf8');
+    mkdirSync(join(workdir, 'assets'), { recursive: true });
+    for (let i = 0; i < files; i++) {
+      writeFileSync(join(workdir, 'assets', 'f' + String(i).padStart(4, '0') + '.bin'), 'x'.repeat(48));
+    }
+    mkdirSync(join(workdir, '.DepotDownloader'), { recursive: true });
+    writeFileSync(join(workdir, '.DepotDownloader', 'state'), 'x');
+    writeFileSync(join(workdir, 'DepotDownloader.log'), 'log');
+  };
+  const T2_FILES = 400;
+
+  /**
+   * 判据窗口内接住未处理的拒绝：安装收尾被改成「不 await」时，那条 Promise 会变成
+   * unhandledRejection，而 Node 的默认行为是**整个宿主进程**崩掉（本仓有过 uncaughtException
+   * 带走 DSH NEXT 的实锤）。挂上监听把「崩进程」降级成「记一笔、判据判红」，最后在 finally 里摘掉。
+   */
+  const t2Unhandled = [];
+  const onT2Unhandled = (e) => { t2Unhandled.push(String((e && e.message) || e)); };
+  process.on('unhandledRejection', onT2Unhandled);
+
+  const prevT2Data = process.env.DSH_WE_DATA_DIR;
+  const prevT2Local = process.env.LOCALAPPDATA;
+  try {
+    await checkAsync('安装收尾是异步的：删除 + 拷贝期间事件循环照常转，拷贝不是一口气同步跑完', async () => {
+      t2Env();
+      const fx = mkFakeSpawn();
+      const dm = t2MkDm(fx);
+      const id = dm.enqueue('9001', 'T9001');
+      assert.ok(await until(() => fx.spawned.length === 1), '任务没有启动');
+      const workdir = t2Workdir(id);
+      t2Fill(workdir, T2_FILES);
+      const destAssets = join(process.env.DSH_WE_DATA_DIR, 'uploads', '9001', 'assets');
+      const probe = { ticks: 0, installing: 0, partial: 0, doneWithWorkdir: 0 };
+      const iv = setInterval(() => {
+        probe.ticks += 1;
+        const t = dm.list().find((x) => x.id === id);
+        if (t && t.status === 'installing') probe.installing += 1;
+        let n;
+        try { n = readdirSync(destAssets).length; } catch { n = -1; }
+        if (n > 0 && n < T2_FILES) probe.partial += 1;
+        if (t && t.status === 'done' && existsSync(workdir)) probe.doneWithWorkdir += 1;
+      }, 1);
+      fx.finish(fx.spawned[0], 0);
+      // 同步版：close 回调一口气跑完安装，此刻任务已经是 done。
+      // ⚠️ 这条必须**当场**断言：后面一旦 await，「不 await install」的变异会先把进程带崩。
+      const rightAfter = dm.list().find((x) => x.id === id).status;
+      assert.equal(rightAfter, 'installing', 'close 回调没有让出事件循环（安装是同步一口气跑完的）');
+      assert.ok(await until(() => dm.list().find((x) => x.id === id).status === 'done', 30000), '任务没有走到 done');
+      assert.ok(await until(() => !existsSync(workdir), 30000), '临时工作目录没有清掉');
+      clearInterval(iv);
+
+      assert.ok(probe.ticks > 0, '安装期间事件循环一次都没转（其它任务无法推进）');
+      assert.ok(probe.installing > 0, '安装期间从没观察到 installing 窗口');
+      assert.ok(probe.partial > 0, '拷贝是一口气同步跑完的（从没观察到「拷了一半」的状态）');
+      assert.ok(probe.doneWithWorkdir > 0, '收尾的临时目录清理也是同步的（任务 done 之后工作目录立刻就没了）');
+
+      const t = dm.list().find((x) => x.id === id);
+      assert.equal(t.status, 'done');
+      assert.equal(t.progress, 100);
+      assert.equal(t.errorCode, null);
+      assert.ok(t.finishedAt > 0);
+      const uploads = join(process.env.DSH_WE_DATA_DIR, 'uploads', '9001');
+      assert.ok(existsSync(join(uploads, 'project.json')), 'project.json 没拷进去');
+      assert.equal(readdirSync(destAssets).length, T2_FILES, '文件数不对');
+      assert.ok(!existsSync(join(uploads, '.DepotDownloader')), 'DD 元数据被拷进了壁纸库');
+      assert.ok(!existsSync(join(uploads, 'DepotDownloader.log')), 'DD 日志被拷进了壁纸库');
+      teardown(dm, fx);
+    });
+
+    await checkAsync('安装失败回退与同步版一致：安检拦截 ⇒ 先安检后删旧目录（上一次完好副本仍在）+ errorCode install', async () => {
+      t2Env();
+      const fx = mkFakeSpawn();
+      const dm = t2MkDm(fx);
+      const old = join(process.env.DSH_WE_DATA_DIR, 'uploads', '9002');
+      mkdirSync(old, { recursive: true });
+      writeFileSync(join(old, 'project.json'), '{}');
+      writeFileSync(join(old, 'keep.txt'), 'keep');
+      const id = dm.enqueue('9002', 'T9002');
+      assert.ok(await until(() => fx.spawned.length === 1), '任务没有启动');
+      const workdir = t2Workdir(id);
+      writeFileSync(join(workdir, 'project.json'), JSON.stringify({ type: 'scene' }), 'utf8');
+      writeFileSync(join(workdir, 'payload.exe'), 'MZ', 'utf8');
+      fx.finish(fx.spawned[0], 0);
+      assert.ok(await until(() => dm.list().find((x) => x.id === id).status === 'failed', 30000), '拦截后任务没有失败');
+      assert.ok(await until(() => !existsSync(workdir), 30000), '失败后临时目录没有清掉');
+      const t = dm.list().find((x) => x.id === id);
+      assert.equal(t.errorCode, 'install');
+      assert.ok(/安全拦截/.test(t.errorMsg), '错误文案不是安检那一条：' + t.errorMsg);
+      assert.ok(existsSync(join(old, 'keep.txt')), '旧安装被删了 —— 安检与删除的顺序反了');
+      assert.ok(!existsSync(join(old, 'payload.exe')), '被拦截的载荷落进了壁纸库');
+      teardown(dm, fx);
+    });
+
+    await checkAsync('安装失败回退与同步版一致：目标根建不出来 ⇒ errorCode install + 原始 fs 错误透传 + 清临时目录', async () => {
+      t2Env();
+      const fx = mkFakeSpawn();
+      const blocked = join(process.env.DSH_WE_DATA_DIR, 'uploads-as-file');
+      writeFileSync(blocked, 'x');
+      const dm = t2MkDm(fx, () => blocked);
+      const id = dm.enqueue('9003', 'T9003');
+      assert.ok(await until(() => fx.spawned.length === 1), '任务没有启动');
+      const workdir = t2Workdir(id);
+      t2Fill(workdir, 4);
+      fx.finish(fx.spawned[0], 0);
+      assert.ok(await until(() => dm.list().find((x) => x.id === id).status === 'failed', 30000), '任务没有失败');
+      assert.ok(await until(() => !existsSync(workdir), 30000), '失败后临时目录没有清掉');
+      const t = dm.list().find((x) => x.id === id);
+      assert.equal(t.errorCode, 'install');
+      assert.ok(/EEXIST|exist|ENOTDIR/i.test(t.errorMsg), '原始 fs 错误没有透传：' + t.errorMsg);
+      teardown(dm, fx);
+    });
+
+    await checkAsync('下载失败不进安装：非零退出码与崩溃栈都是 download-failed，产物一个都不落、临时目录照清', async () => {
+      t2Env();
+      const fx = mkFakeSpawn();
+      const dm = t2MkDm(fx);
+      const uploads = join(process.env.DSH_WE_DATA_DIR, 'uploads');
+      const idA = dm.enqueue('9004', 'A');
+      assert.ok(await until(() => fx.spawned.length === 1), '任务 A 没有启动');
+      const wdA = t2Workdir(idA);
+      t2Fill(wdA, 4);
+      fx.finish(fx.spawned[0], 1);
+      assert.ok(await until(() => dm.list().find((x) => x.id === idA).status === 'failed', 30000), '任务 A 没有失败');
+      assert.ok(await until(() => !existsSync(wdA), 30000), '任务 A 失败后临时目录没有清掉');
+      let t = dm.list().find((x) => x.id === idA);
+      assert.equal(t.errorCode, 'download-failed');
+      assert.ok(!existsSync(join(uploads, '9004')), '下载失败却把产物装进了壁纸库');
+
+      // 崩溃栈：退出码 0 也不能当成功（否则半截下载会从个位数直接跳 100）。
+      const idB = dm.enqueue('9005', 'B');
+      assert.ok(await until(() => fx.spawned.length === 2), '任务 B 没有启动');
+      const wdB = t2Workdir(idB);
+      t2Fill(wdB, 4);
+      fx.spawned[1].child.stdout.emit('data', Buffer.from('Unhandled exception: boom\n'));
+      fx.finish(fx.spawned[1], 0);
+      assert.ok(await until(() => dm.list().find((x) => x.id === idB).status === 'failed', 30000), '任务 B 没有失败');
+      assert.ok(await until(() => !existsSync(wdB), 30000), '任务 B 失败后临时目录没有清掉');
+      t = dm.list().find((x) => x.id === idB);
+      assert.equal(t.errorCode, 'download-failed');
+      assert.ok(/崩溃/.test(t.errorMsg), '崩溃栈没有给出崩溃文案：' + t.errorMsg);
+      assert.ok(!existsSync(join(uploads, '9005')), '崩溃的下载却把产物装进了壁纸库');
+      teardown(dm, fx);
+    });
+
+    await checkAsync('异步化新增的窗口：安装期间 cancel ⇒ 保持 cancelled（不会被安装结果改写成 done）', async () => {
+      t2Env();
+      const fx = mkFakeSpawn();
+      const dm = t2MkDm(fx);
+      const id = dm.enqueue('9006', 'T9006');
+      assert.ok(await until(() => fx.spawned.length === 1), '任务没有启动');
+      const workdir = t2Workdir(id);
+      t2Fill(workdir, T2_FILES);
+      fx.finish(fx.spawned[0], 0);
+      assert.equal(dm.list().find((x) => x.id === id).status, 'installing', '判据空转：close 之后没有 installing 窗口');
+      assert.equal(dm.cancel(id), true);
+      assert.ok(await until(() => !existsSync(workdir), 30000), '收尾没有结束');
+      const t = dm.list().find((x) => x.id === id);
+      assert.equal(t.status, 'failed', '取消被安装结果改写成了 ' + t.status);
+      assert.equal(t.errorCode, 'cancelled');
+      assert.equal(t.progress, 96, '取消后进度被安装结果改成了 ' + t.progress);
+      teardown(dm, fx);
+    });
+
+    await checkAsync('run 代次：安装期间 cancel 后 retry，旧 run 的收尾不删新 run 的工作目录、不杀新子进程', async () => {
+      t2Env();
+      const fx = mkFakeSpawn();
+      const dm = t2MkDm(fx);
+      const id = dm.enqueue('9007', 'T9007');
+      assert.ok(await until(() => fx.spawned.length === 1), '任务没有启动');
+      const wd1 = t2Workdir(id);
+      t2Fill(wd1, T2_FILES);
+      fx.finish(fx.spawned[0], 0);
+      assert.equal(dm.list().find((x) => x.id === id).status, 'installing', '判据空转：close 之后没有 installing 窗口');
+      // 安装跨 await：此时 cancel 让任务可 retry；旧 run 的安装 I/O 还在跑。
+      assert.equal(dm.cancel(id), true);
+      assert.equal(dm.retry(id), true, '取消后重试失败');
+      assert.ok(await until(() => fx.spawned.length === 2, 30000), '重试后的新 run 没有启动');
+      const wd2 = fx.spawned[1].args[fx.spawned[1].args.indexOf('-dir') + 1];
+      assert.notEqual(wd2, wd1, '重试复用了旧 run 的工作目录 —— 旧 run 收尾会把它删掉');
+      // 等**旧 run** 收尾（它自己那一代目录被清掉）；之后才是「它有没有碰新 run」的检验点。
+      assert.ok(await until(() => !existsSync(wd1), 30000), '旧 run 的收尾没有结束');
+      assert.ok(existsSync(wd2), '旧 run 的收尾删掉了新 run 正在下载的工作目录');
+      assert.deepEqual(fx.spawned[1].child.kills, [], '旧 run 的收尾杀了新 run 的子进程');
+      const t = dm.list().find((x) => x.id === id);
+      assert.equal(t.status, 'authenticating', '旧 run 的收尾改写了新 run 的状态：' + t.status);
+      assert.equal(t.errorCode, null, '旧 run 的收尾给新 run 留下了 cancelled 快照');
+      // 让新 run 以失败结束，别把子进程 / 定时器留给后面的判据。
+      fx.finish(fx.spawned[1], 1);
+      assert.ok(await until(() => dm.list().find((x) => x.id === id).status === 'failed', 30000), '新 run 没有结束');
+      teardown(dm, fx);
+    });
+
+    await checkAsync('run 代次：旧 run 的子进程 close 迟到 ⇒ 不杀新 run 的子进程、不覆盖新 run 状态', async () => {
+      t2Env();
+      const fx = mkFakeSpawn();
+      const dm = t2MkDm(fx);
+      const id = dm.enqueue('9008', 'T9008');
+      assert.ok(await until(() => fx.spawned.length === 1), '任务没有启动');
+      // 下载中 cancel（旧子进程被 SIGTERM），马上 retry 起新 run / 新子进程。
+      assert.equal(dm.cancel(id), true);
+      assert.equal(dm.retry(id), true, '取消后重试失败');
+      assert.ok(await until(() => fx.spawned.length === 2, 30000), '重试后的新 run 没有启动');
+      // 旧子进程的 close 现在才到 —— 真实 DD 被 SIGTERM 后异步退出，完全可能晚于新 run spawn。
+      fx.finish(fx.spawned[0], 1);
+      await sleep(120);
+      assert.deepEqual(fx.spawned[1].child.kills, [], '旧 run 的收尾杀了新 run 的子进程');
+      const t = dm.list().find((x) => x.id === id);
+      assert.equal(t.status, 'authenticating', '旧 run 的迟到 close 覆盖了新 run 的状态：' + t.status);
+      assert.equal(t.errorCode, null, '旧 run 的迟到 close 给新 run 写入了失败码：' + t.errorCode);
+      fx.finish(fx.spawned[1], 1);
+      assert.ok(await until(() => dm.list().find((x) => x.id === id).status === 'failed', 30000), '新 run 没有结束');
+      teardown(dm, fx);
+    });
+
+    await checkAsync('安装收尾不留下没人接的 Promise 拒绝（那会带走整个宿主进程）', async () => {
+      assert.deepEqual(t2Unhandled, [], '出现了未处理的拒绝：' + t2Unhandled.join(' | '));
+    });
+  } finally {
+    process.off('unhandledRejection', onT2Unhandled);
+    if (prevT2Data === undefined) delete process.env.DSH_WE_DATA_DIR; else process.env.DSH_WE_DATA_DIR = prevT2Data;
+    if (prevT2Local === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = prevT2Local;
+  }
+
+  // 异步判据已串行排队（checkAsync 返回的 promise 链），等链尾落地再算退出码 ——
+  // 否则它们的失败会被漏记成「通过」。
+  await _asyncChain;
+  console.log(failed ? `\nWORKSHOP CHECKS FAILED — ${failed} failed` : '\nALL WORKSHOP CHECKS PASSED');
+  process.exit(failed ? 1 : 0);
+})();
+
+// ── ④ 浏览器半边源码面（src/picker/workshop-*.js）：静态结构自检 ──────────────
+// 这三个文件只在构建期内联进 lib/client.js（无 import/export，无法直接 import），
+// 因此这里读源码断言关键结构，既补齐 guard-map 覆盖，也防止渲染器/模型被悄悄掏空。
+import { readFileSync as _rf } from 'node:fs';
+import { fileURLToPath as _f2p } from 'node:url';
+import { dirname as _dn, join as _jn } from 'node:path';
+const _root = _jn(_dn(_f2p(import.meta.url)), '..');
+const _read = (rel) => _rf(_jn(_root, rel), 'utf8');
+
+check('src/picker/workshop-model.js：纯模型函数齐全、无 import', () => {
+  const s = _read('src/picker/workshop-model.js');
+  for (const fn of ['workshopParseTags', 'workshopGroupsFromSelection', 'workshopSerializeTags',
+    'workshopBuildQuery', 'workshopTypeLabel', 'workshopDedupeMerge']) {
+    assert.ok(s.includes('function ' + fn), 'missing ' + fn);
+  }
+  assert.ok(!/^\s*import\s/m.test(s), '模型层不得 import');
+});
+check('src/picker/workshop-tags.js：标签目录 / 排序 / 展示名函数齐全', () => {
+  const s = _read('src/picker/workshop-tags.js');
+  assert.ok(s.includes('const WORKSHOP_TAG_GROUPS = ['));
+  assert.ok(s.includes('function workshopTagLabel(name, isZh)'));
+  assert.ok(s.includes('function workshopGroupLabel(key, isZh)'));
+  assert.ok(s.includes('const WORKSHOP_SORTS = ['));
+  assert.ok(s.includes('const WORKSHOP_TREND_DAYS = ['));
+  assert.ok(!/^\s*import\s/m.test(s), '标签目录不得 import');
+});
+check('src/picker/workshop-view.js：渲染器只读 ctx、无 import、无裸 selection 写', () => {
+  const s = _read('src/picker/workshop-view.js');
+  assert.ok(s.includes('function renderPickerWorkshopBody(ctx)'));
+  assert.ok(s.includes('function renderWorkshopAccountBar(ctx)'));
+  assert.ok(s.includes('function renderWorkshopResults(ctx, zh)'));
+  assert.ok(!/^\s*import\s/m.test(s), '渲染器不得 import');
+  // 接缝：渲染器不写 selection（不能出现 `selection.xxx =`）
+  assert.ok(!/\bselection\.[A-Za-z0-9_]+\s*=/.test(s), '渲染器不得直写 selection');
+  assert.ok(!/\bemit\s*\(/.test(s), '渲染器不得调用 emit');
+});
