@@ -74,7 +74,8 @@ export function registerNowPlayingRoutes(webServer, c) {
     // OpenHarmony cannot run the desktop helper / system audio collectors.
     // Keep the media routes registered (this row also owns the core wallpaper
     // routes) but never start the backend on OHOS.
-    if (process.platform === 'openharmony' || process.platform === 'ohos') return;
+    const platform = String(process.platform);
+    if (platform === 'openharmony' || platform === 'ohos') return;
     let st = {};
     try {
       const cfg = readConfig();

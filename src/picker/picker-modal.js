@@ -373,7 +373,9 @@
         "aria-selected": sel.modalView === "hidden",
         onClick: onShowHiddenView,
       }, weT("已隐藏（{n}）", { n: hiddenList.length })),
-      weTouchOnly() ? null : React.createElement("button", {
+      // The real bundle defines weTouchOnly in the we-base prelude; the
+      // typeof guard lets unit harnesses eval this file on its own.
+      typeof weTouchOnly === "function" && weTouchOnly() ? null : React.createElement("button", {
         className: "we-picker__btn we-picker__tab" + (sel.modalView === "workshop" ? " we-picker__tab--active" : ""),
         type: "button",
         role: "tab",

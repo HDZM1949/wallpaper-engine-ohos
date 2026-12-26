@@ -75,7 +75,9 @@ node scripts/build-client.mjs        # 生成 lib/client.js 与子包 lib/client
 node scripts/pack-release.mjs        # 生成整套 release tgz（输出在 dist/release/set-*/）
 ```
 
-本机验证过的环境是 DSHM 自带的 Node 22.23.5 + pnpm 9.15.9。
+本机验证过的环境是 DSHM 自带的 Node 22.23.5 + pnpm 9.15.9。Windows 上不能依赖 DSHM
+自带 `bash` / `busybox`：打包脚本改用系统 `tar.exe`（bsdtar）直接生成 gzip 压缩包，DSHM
+路径继续沿用原来的流式打包。
 
 ## 手机本地壁纸库
 
@@ -92,30 +94,59 @@ node scripts/pack-release.mjs        # 生成整套 release tgz（输出在 dist
 
 微信/QQ 等传文件时注意不要把 `project.json` 压成单个文件或套多一层目录。
 
-## 安装到 DSHM（待发布后）
+## 安装到 DSHM（尚未完成正式安装）
 
-本分支目前是本地源码 + release 包，**还没有发布到 npm。** 发布后（或先把仓库推到 GitHub）：
+**不要把 GitHub 仓库地址当作可安装包直装。** 2026-12-26 用 DSHM 同款 pnpm 9.15.9
+实测：`pnpm add github:HDZM1949/wallpaper-engine-ohos` 会从 codeload 拉源码 tarball，
+不执行 `prepack`；显式写 `git+https://github.com/…` 也会被 pnpm 归一成同一个源码 tarball。
+装出的主包缺少 `lib/client.js`，浏览器半边无法加载。该产物按仓库规则不入库，只在构建 /
+发布时生成，所以这不是“换一个 Git 地址”能解决的问题。
 
-- 把仓库推到 GitHub 后，在 DSHM：设置 → 插件 → 安装，输入
-  `github:你的用户名/dsh-plugin-wallpaper-engine-ohos`
-- 或发布到 npm 后输入 `dsh-plugin-wallpaper-engine@1.5.4-ohos.1`
+仍可走的路径（都还没在 DSHM 真机验证）：
 
-仓库根 `package.json` 已经把主包静态 import 的三个子包
-（`about-notice`、`mascot-avatar`、`media-bridge`）放进 `dependencies`，GitHub 安装时会从
-registry 拉取它们；其余子包按 `cordis.patch.yml` 不挂载。
+- 把 `dist/release/set-*/` 的已构建 `.tgz` 放到 GitHub Release 或手机可访问的 HTTPS 地址。
+  DSH 0.3 的安装规格接受 `.tgz` 的绝对路径或 HTTPS URL；DSHM 的插件页是否同样接受，需要真机确认。
+- 正式发到 npm 后再按版本安装；同名包属于上游，不能覆盖。改名还要同步客户端模块 id 与子包
+  `require(...)`，代价较高。
+
+仓库根 `package.json` 已把主包静态 import 的三个子包（`about-notice`、`mascot-avatar`、
+`media-bridge`）放进 `dependencies`；这些版本指向 npm 上的 stock 1.5.4 子包，其余子包按
+`cordis.patch.yml` 不挂载。主包的 OHOS config mask 会挡住 stock `media-bridge` 的媒体采集。
 
 > 替换现有 `1.5.4` 前，建议先在 DSHM 设置 → 插件里停用/卸载旧版并重启，装好本分支后再重启一次。
 > 当前手机上正在跑的是“原版 1.5.4 + 本地热补丁”，与本分支行为接近，但本分支的裁剪行、
 > 创意工坊隐藏、滑杆防误触需要正式安装后才会生效。
 
-## 验证记录（本机）
+## 验证记录
 
-- `node scripts/build-client.mjs`：成功，生成主包 2,936,214 B 的 `lib/client.js`。
-- `node scripts/pack-release.mjs`：成功，生成 4 个 tgz（主包 1.5.4-ohos.1 +
-  `about-notice` / `mascot-avatar` / `media-bridge` 三个 1.5.4 子包），
-  产物在 `dist/release/set-*/`。
+### DSHM 真机（原版 1.5.4 + 热补丁，不是本分支正式安装）
+
+- 图片导入成功；视频有声；网页壁纸实时渲染成功；水平偏移根因是 `layerPositionX=97`，
+  已由用户调回 50。
 - 用临时脚本在 Node 22 上模拟缺少 `realpathSync.native`：`isContainedRealSync` 返回 true。
 - 用 `DSH_WE_LOCAL_LIBRARY_ROOTS=<workspace>/wallpapers` 调 `enumerateWallpapersAsync`：
   找到 `deepseek 大肥鱼`（scene）、`OHOS Image Test`（image）、`OHOS Web Test`（web）。
-- 真机（安装包热补丁）：图片导入成功；视频有声；网页壁纸实时渲染成功；水平偏移根因是
-  `layerPositionX=97`，已由用户调回 50。
+
+### 电脑端接手验证（Windows，2026-12-26）
+
+- 环境：Node v24.19.0 / npm 12.2.3。`npm ci --ignore-scripts`、`npm run lint`、
+  `npm run typecheck` 均通过；`package-lock.json` 已随根清单版本 / 依赖变化重新锁定。
+- `node scripts/build-client.mjs`：成功，主包 `lib/client.js` 为 2,936,619 B；
+  `verify-client-sync` 通过。
+- `node scripts/pack-release.mjs --output dist/release`：成功，生成 4 个 tgz（主包
+  1.5.4-ohos.1 + `about-notice` / `mascot-avatar` / `media-bridge` 三个 1.5.4 子包），
+  产物在 `dist/release/set-*/` 最新的一组。
+- 用 pnpm 9.15.9 在临时 consumer 安装主包 tgz 成功；装出的 `lib/client.js` 为
+  2,936,619 B，版本 1.5.4-ohos.1。该次安装拿的是 npm 上 stock 1.5.4 子包
+  （`media-bridge` 没有本分支的早退，靠主包 `readConfig()` 的 OHOS mask 兜底）；
+  这只验证 tarball 内容可安装，不等于 DSHM 插件页验收。
+- 独立 OHOS 冒烟通过：缺少 `realpathSync.native` 时路径围栏可回退；OpenHarmony 下
+  `readConfig()` 把 `mediaIntegration` / `audioSource` 读成 `false` / `off` 且不改盘上原值；
+  本地库根仅在 OpenHarmony 追加；`media-bridge` 的 `ensureMedia()` 在 OHOS 不读配置、
+  不启动媒体后端。模拟使用 `Object.defineProperty(process, 'platform', …)` + 模块导出。
+- **上游全量守卫尚未全绿**：`npm run verify:all` 在第 7 步 `verify-component-visibility`
+  因 `cordis.patch.yml` 主动裁掉组件行而短路。绕过短路逐条跑余下步骤后，另有 14 个硬档守卫
+  仍按上游的“9 行 / 8 子包同号 / 全量发布集”旧契约报错（组件可见性、子包清单、路由 / token
+  生成索引、发布集数量、包发布形态等）；这些是主动裁剪与改版本号留下的预期差异，尚未改写
+  上游守卫。另有一个真实回归 `verify-scene-live`：它单独 eval `quick-panel.js` 时没有
+  `weTouchOnly` 预置；已加独立求值兼容并重建，重跑 916 项通过。

@@ -28,6 +28,13 @@ function copyEntryNoChmod(source, target) {
  * directory is named `package/` so the tarball keeps npm's expected layout.
  */
 function tarGz(run, sourceDir, targetFile, cwd) {
+  // Windows ships bsdtar as tar.exe and has neither bash nor busybox on PATH.
+  // bsdtar handles gzip compression itself and accepts absolute -C paths, so
+  // the release set can be reproduced from a stock Windows workstation too.
+  if (process.platform === 'win32') {
+    run('tar', ['-czf', targetFile, '-C', sourceDir, 'package'], { cwd });
+    return;
+  }
   // busybox tar cannot exec `gzip` by name in this guest; pipe through the
   // busybox applet. Streaming keeps the 512 MB VM well clear of the OOM that
   // `pnpm pack` hit.

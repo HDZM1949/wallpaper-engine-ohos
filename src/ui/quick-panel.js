@@ -203,7 +203,9 @@
   // 三档 = 三件不同性质的事，各占一档；只有「壁纸库」是常驻浏览面。
   const QP_WALLPAPER_SUBS = [
     { id: "library", get label() { return weT("壁纸库"); } },
-  ].concat(weTouchOnly() ? [] : [
+  // weTouchOnly is defined by the we-base prelude in the real bundle; keep
+  // standalone source harnesses working when they do not inject that helper.
+  ].concat(typeof weTouchOnly === "function" && weTouchOnly() ? [] : [
     { id: "workshop", get label() { return weT("创意工坊"); } },
   ]).concat([
     { id: "props", get label() { return weT("壁纸属性"); } },
